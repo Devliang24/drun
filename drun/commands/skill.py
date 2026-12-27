@@ -12,6 +12,7 @@ from drun.skills.errors import SkillError
 from drun.skills.manager import manage
 from drun.skills.manifest import scan
 from drun.skills.targets import targets
+from drun.skills.protocol import envelope, failure
 
 app = typer.Typer(no_args_is_help=True, help="Manage drun-usage offline. Agents: shared, codex, claude, opencode, pi, generic.")
 Agent = Annotated[Optional[str], typer.Option("--agent", help="shared, codex, claude, opencode, pi or generic")]
@@ -43,10 +44,14 @@ def execute(command, agent, scope, project_root, json_output, **options):
     except (SkillError, OSError) as exc:
         err = exc if isinstance(exc, SkillError) else SkillError(6, exit_code=2)
         data, code = err.data, err.exit_code
-        error = dict(code=err.code, message=str(err))
+        error = failure(err.number, str(err), data)
+    except Exception:
+        if not json_output:
+            raise
+        code = 2
+        error = failure(13, "Operation failed. Inspect drun skill doctor.")
     if json_output:
-        typer.echo(json.dumps(dict(schema_version="drun.skill.v1", command="skill." + command,
-                                   ok=not code, data=data, error=error)))
+        typer.echo(json.dumps(envelope(command, data, error)))
     else:
         if data:
             for check in data.get("checks", []):

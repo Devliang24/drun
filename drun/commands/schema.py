@@ -105,6 +105,7 @@ def _step_result_schema() -> Dict[str, Any]:
 
 
 def build_schema_payload() -> Dict[str, Any]:
+    from drun.skills import protocol
     return {
         "schema_version": AGENT_SCHEMA_VERSION,
         "ok": True,
@@ -149,6 +150,12 @@ def build_schema_payload() -> Dict[str, Any]:
                     "schema_version": "drun.assets.v1",
                     "flags": ["--json", "--apply", "--base-ref"],
                 },
+                "skill": {
+                    "commands": protocol.COMMANDS,
+                    "schema_version": protocol.SCHEMA,
+                    "flags": ["--agent", "--scope", "--project-root", "--dry-run", "--json",
+                              "--yes", "--adopt", "--repair", "--strict"],
+                },
                 "coverage": {
                     "commands": ["design", "report", "diff", "gaps"],
                     "schema_version": "drun.assets.v1",
@@ -172,6 +179,7 @@ def build_schema_payload() -> Dict[str, Any]:
                 },
             },
             "schemas": {
+                "skill_envelope": protocol.schema(),
                 "assets_envelope": {
                     "type": "object",
                     "required": ["schema_version", "command", "ok", "data", "error"],

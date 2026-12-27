@@ -79,3 +79,5 @@ description: 面向 drun 深度使用与实战生成的跨 Agent skill，适用�
 其余情况直接做合理假设，并在答案里写清楚假设。
 
 接口资产、OpenAPI、契约检查、变更回归与覆盖率见 [contracts.md](references/contracts.md)。原生 request 可继续独立使用。
+
+安装与维护可用 `drun skill list`、`drun skill doctor --json`。从 10.3.0 起，安装、更新、卸载前核对项目与用户级作用域，先预演，详见 [Agent 指南](references/agent-usage.md)。

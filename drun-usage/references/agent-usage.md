@@ -235,3 +235,33 @@ SSE 请求使用 `stream: true`，按需指定 `stream_protocol: chat`、`respon
 - 新旧历史指纹格式不同，旧记录可查，恢复前请重新生成基线。命令自动生成的输出路径增加随机后缀，显式指定的输出文件仍由调用者负责避免覆盖。
 
 接口目录、request.api、contract.api、--impacted 和覆盖率的命令及限制见 [接口资产与契约](contracts.md)。
+
+## Skill management
+
+Drun 10.3.0 起，内置 Skill 随 Python 包一起发布。五条命令均可加 `--json`，协议为 `drun.skill.v1`。默认项目级，多个项目共用时显式指定 `--scope user`。项目定位优先用 `--project-root PATH`，然后在 Git 边界内按 Drun 标记定位，无法识别时先用 `--dry-run` 核对当前目录。
+
+| --agent | project | user |
+|---|---|---|
+| shared、codex | .agents/skills | ~/.agents/skills |
+| pi | .agents/skills | ~/.pi/agent/skills |
+| claude | .claude/skills | ~/.claude/skills |
+| opencode | .opencode/skills | ~/.config/opencode/skills |
+| generic | .drun-tools | 不支持 |
+
+每个位置下的目标都是 `drun-usage/`。同一物理目录只安装一份。安装后按助手要求重新加载或打开新会话，请助手读出 SKILL.md 的实际路径。目录可发现不代表当前助手已加载。generic 需手动指定入口。
+
+```bash
+drun skill list
+drun skill install --dry-run
+drun skill install
+drun skill doctor --agent codex --scope project --json
+drun skill update --dry-run
+drun skill update
+drun skill uninstall --agent shared --dry-run
+```
+
+- 手动安装的原版 v10.2.0 或当前完整副本可先执行 `drun skill install --adopt` 再更新。未知文件、软链接或本地修改须先人工核对。用户新增文件会保留，缺失的托管文件用 `drun skill update --repair` 修复。
+- 更新仅使用当前 Drun 内置资源。升级 CLI 时先独立运行 `python -m pip install -U "drun[contracts]"`。在有多个 Python 环境的机器上，先核对 `python -m drun.cli skill doctor` 的路径。
+- 卸载前确认共享目录影响。非交互调用需经用户许可再加 `--yes`。卸载只移除未被修改的托管文件。自定义文件会留下非托管目录，重新安装前请先另存并移走该目录。
+- 诊断默认离线只读。成功返回 0，安全拦截或诊断失败返回 1，参数、资源或运行异常返回 2。`doctor --strict` 将警告视为失败。JSON 中的 `agent_loaded: null` 表示未验证实际加载。
+- 安装记录在对应根目录的 `.drun/skills/installations`。遇到中断先停止写入，确认没有运行中的进程，核对 transactions 下的记录和 backups 中对应的 original、receipt.json。保留现场副本，按原路径恢复目录和记录，核对摘要后再移走失效的事务记录或锁，重新诊断。不要把 .drun 目录提交或分发。

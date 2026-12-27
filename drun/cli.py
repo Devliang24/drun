@@ -234,7 +234,7 @@ class _DrunRootGroup(typer.core.TyperGroup):
     def main(self, args=None, **kwargs):
         # Route parser errors (including errors before a callback) through the v1 envelope.
         argv = list(sys.argv[1:] if args is None else args)
-        if argv and argv[0] in ("api", "coverage") and "--json" in argv and "--help" not in argv:
+        if argv and argv[0] in ("api", "coverage", "skill") and "--json" in argv and "--help" not in argv:
             try:
                 result = (
                     super().main(
@@ -248,6 +248,11 @@ class _DrunRootGroup(typer.core.TyperGroup):
                     raise SystemExit(result)
                 return result
             except (click.UsageError, _TyperUsageError):
+                if argv[0] == "skill":
+                    from drun.skills.protocol import envelope, failure
+                    error = failure(0, "Invalid command arguments. Check drun skill --help.")
+                    typer.echo(json.dumps(envelope(argv[1], error=error)))
+                    raise SystemExit(2)
                 typer.echo(
                     json.dumps(
                         dict(

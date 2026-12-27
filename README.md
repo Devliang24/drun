@@ -377,6 +377,7 @@ Repository overview:
 
 ## AI Assistant Collaboration
 
+Starting with 10.3.0, run `drun skill install` in the project and check `drun skill doctor`. Use `--agent claude` for Claude Code or `--scope user` for a user installation. After upgrading Drun, preview with `drun skill update --dry-run` and run `drun skill update`. Review `drun skill list` before `drun skill uninstall`. Manual copies of the exact 10.2.0 release can be registered with `drun skill install --adopt`. See the [management guide](drun-usage/references/agent-usage.md#skill-management).
 This repository includes a local skill at `drun-usage/`. Its purpose is to help AI coding assistants answer `drun` questions using the repository's actual CLI and DSL behavior, and to return runnable YAML, CLI commands, and troubleshooting guidance instead of generic API testing advice.
 
 Typical use cases:
