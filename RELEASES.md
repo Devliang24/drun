@@ -1,5 +1,38 @@
 # Releases
 
+## Release 10.2.0
+
+27 Dec 2026
+
+### 🚀 Added
+
+- Manage local OpenAPI, Swagger 2.0 and manual API definitions with `drun api`
+- Reuse catalog operations in YAML steps with `request.api`
+- Link existing HTTP requests to definitions with `contract.api`
+- Validate requests and responses in warn or strict mode with the optional `drun[contracts]` extra
+- Declare expected request violations for negative tests
+- Check individual poll responses and SSE events against their contracts
+- Compare API definitions and trace affected cases through shared schemas and nested calls
+- Select affected cases with `drun r --impacted --base-ref`
+- Measure design and execution coverage with `drun coverage`
+- Enforce a minimum percentage of APIs reached with `coverage report --min-sent`
+
+### 🐛 Fixed
+
+- Recognize nested checks in YAML step lists without extra indentation
+- Locate steps and checks by source line when the first field is an ID
+
+### 🔧 Changed
+
+- Include bound API definitions and contract policies in task fingerprints
+- Show contract diagnostics and coverage in JSON, HTML and Allure reports
+- Describe API and coverage command output in `drun schema --json`
+
+### 🧪 Testing
+
+- Verify equivalent HTTP requests across inline, catalog and linked steps
+- Exercise contract failures, impact selection and coverage reporting with local fixtures
+
 ## Release 10.1.0
 
 27 Dec 2026
