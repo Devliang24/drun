@@ -1,5 +1,18 @@
 # Releases
 
+## Release 10.3.0
+
+27 Dec 2026
+
+### 🚀 Added
+
+- Ship the official drun-usage skill with Drun for offline use
+- Install and list project or user skills with shared, Codex, Claude Code, OpenCode, Pi and generic directory rules
+- Adopt verified manual copies of the 10.2.0 skill and preview changes before updating
+- Repair missing files, protect local edits and remove only managed documents with rollback on failure
+- Diagnose Python environments, optional contract support, discovery paths and skill integrity
+- Expose the five skill commands through the drun.skill.v1 JSON protocol and drun schema
+
 ## Release 10.2.0
 
 27 Dec 2026

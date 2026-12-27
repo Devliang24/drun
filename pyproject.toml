@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "drun"
-version = "10.2.0"
+version = "10.3.0"
 description = "YAML API testing for developers and AI agents, with CLI, JSON and HTML results"
 requires-python = ">=3.10"
 classifiers = [
