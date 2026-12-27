@@ -101,3 +101,31 @@ class SafetyTests(Project):
             manage("uninstall", self.t, self.b, confirm=confirm)
         self.assertEqual(caught.exception.number, 9)
         self.assertEqual(path.read_bytes(), b"edited during confirmation")
+
+    def test_os_write_protection(self):
+        if os.name == "nt":
+            self.call("install")
+            entry = self.t.path / "SKILL.md"
+            # An open file without delete sharing can prevent directory renames.
+            # Both permitted rename and clean rollback must leave a consistent tree.
+            with entry.open("rb") as handle:
+                try:
+                    manage("uninstall", self.t, self.b, yes=True)
+                except PermissionError:
+                    self.assertEqual(scan(self.t, self.b).status, "installed")
+                    self.assertEqual(handle.read(), self.b.documents["SKILL.md"])
+                else:
+                    self.assertEqual(scan(self.t, self.b).status, "not_installed")
+            return
+        self.t.path.parent.mkdir(parents=True)
+        self.t.path.parent.chmod(0o555)
+        try:
+            if os.access(self.t.path.parent, os.W_OK):
+                self.skipTest("Privileged account bypasses mode bits")
+            checks = self.call("doctor")["data"]["checks"]
+            self.assertTrue(any(c["name"] == "permissions" for c in checks))
+            self.assertEqual(self.call("install", code=2)["error"]["code"], "DRUN-SKILL-006")
+            self.assertFalse(self.t.path.exists())
+            self.assertFalse(self.t.record().exists())
+        finally:
+            self.t.path.parent.chmod(0o755)
