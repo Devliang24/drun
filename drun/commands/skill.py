@@ -30,7 +30,13 @@ def execute(command, agent, scope, project_root, json_output, **options):
         except (ValueError, OSError, RecursionError):
             raise SkillError(2) from None
         selected = targets(agent, scope, project_root)
-        if command == "list":
+        if command == "doctor":
+            from drun import __version__
+            from drun.skills.doctor import diagnose
+            data = diagnose(bundle, selected, __version__)
+            if data["errors"] or (options.get("strict") and data["warnings"]):
+                raise SkillError(8, data=data, message="Doctor found issues. Review checks and repair hints.")
+        elif command == "list":
             data = dict(installations=[scan(t, bundle).describe() for t in selected])
         else:
             data = manage(command, selected[0], bundle, agent=agent, **options)
@@ -43,6 +49,8 @@ def execute(command, agent, scope, project_root, json_output, **options):
                                    ok=not code, data=data, error=error)))
     else:
         if data:
+            for check in data.get("checks", []):
+                typer.echo(f"{check['level']}  {check['name']}  {check['detail']}  {check['hint']}".rstrip())
             for row in data.get("installations", [data]):
                 typer.echo("  ".join([row["scope"], ",".join(row["agents"]), row["status"],
                                       row["version"] or "-", row["path"]]))
@@ -89,6 +97,13 @@ def uninstall(agent: Agent = "shared", scope: Scope = "project", project_root: R
     """Remove managed files only. Shared targets affect all aliases, use --agent shared."""
     execute("uninstall", agent, scope, project_root, json_output, dry_run=dry_run, yes=yes,
             confirm=None if json_output else confirm_uninstall)
+
+
+@app.command()
+def doctor(agent: Agent = None, scope: Scope = None, project_root: Root = None, json_output: Json = False,
+           strict: bool = typer.Option(False, "--strict", help="Fail on warnings as well as errors")):
+    """Diagnose runtime, optional dependencies, paths and file integrity. Never runs test hooks."""
+    execute("doctor", agent, scope, project_root, json_output, strict=strict)
 
 
 @app.command("list")
