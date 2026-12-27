@@ -449,6 +449,54 @@ function HomePage() {
   );
 }
 
+function SkillManager() {
+  const [agent, selectAgent] = useState('codex');
+  const [action, selectAction] = useState(0);
+  const actions = ['安装', '更新', '卸载', '诊断'];
+  const target = ' --agent ' + agent;
+  const shared = agent === 'codex' || agent === 'pi';
+  const remove = 'drun skill uninstall --agent ' + (shared ? 'shared' : agent);
+  const commands = [
+    ['python -m pip install "drun[contracts]==10.3.0"', 'drun skill install' + target, 'drun skill doctor' + target],
+    ['drun skill update' + target + ' --dry-run', 'drun skill update' + target, 'drun skill doctor' + target],
+    ['drun skill list' + target, remove + ' --dry-run', remove],
+    ['drun --version', 'drun skill list' + target, 'drun skill doctor' + target + ' --json'],
+  ][action].join('\n');
+  const guidance = [
+    '检查 Python 3.10+ 和虚拟环境，避免降级。已有同名目录时先核对来源。安装后请助手核实实际读取的 SKILL.md 路径。',
+    '先预演再更新。只使用当前 Drun 内置资源，遇到本地修改就停止。升级 CLI 需单独执行 python -m pip install -U "drun[contracts]"。',
+    (shared ? 'Codex 和 Pi 共用项目安装目录。' : '') + '先列出影响范围并预演，等用户明确确认后再执行最后一行。',
+    '只做离线检查，列出警告和修复建议。目录存在不能证明助手已实际加载。',
+  ][action];
+  const prompt = ['请为 ' + agent + ' ' + actions[action] + '当前项目的 drun-usage。', guidance, commands, '说明执行结果和未验证项。'].join('\n');
+  return (
+    <section id="manage-skill" className="agent-skill-section">
+      <div className="section-heading">
+        <p className="eyebrow">Drun 10.3.0+</p>
+        <h2>管理项目中的 Skill</h2>
+        <p>选择助手和操作，复制终端命令或交给助手执行。默认只影响当前项目。</p>
+      </div>
+      <div className="skill-options">
+        <select aria-label="AI 助手" value={agent} onChange={event => selectAgent(event.target.value)}>
+          <option value="codex">Codex</option><option value="claude">Claude Code</option>
+          <option value="opencode">OpenCode</option><option value="pi">Pi</option>
+          <option value="generic">其他 Agent</option>
+        </select>
+        {actions.map((label, i) => <button type="button" key={label} aria-pressed={i === action}
+          onClick={() => selectAction(i)}>{label}</button>)}
+      </div>
+      <p>{guidance}</p>
+      <div className="skill-snippets" key={agent + action}>
+        <CodeBlock sample={{ title: '复制终端命令', language: 'bash', code: commands }} compact wrap />
+        <CodeBlock sample={{ title: '复制给 AI 助手', language: 'text', code: prompt }} compact wrap />
+      </div>
+      <p>原版 v10.2.0 手动副本可先用 <code>drun skill install{target} --adopt</code> 接管，再更新。
+        {agent === 'generic' ? '其他助手请显式读取 .drun-tools/drun-usage/SKILL.md。' :
+          '如需用户级安装，添加 --scope user 并在后续管理中保持同一范围。'}</p>
+    </section>
+  );
+}
+
 function AgentSkillPage() {
   function scrollToSection(id: string) {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -462,13 +510,13 @@ function AgentSkillPage() {
           <h1>{agentSkillContent.title}</h1>
           <p>{agentSkillContent.description}</p>
           <div className="hero-actions">
-            <button className="primary-button" type="button" onClick={() => scrollToSection('trigger-prompts')}>
+            <button className="primary-button" type="button" onClick={() => scrollToSection('manage-skill')}>
               <Clipboard size={18} />
-              复制触发提示词
+              安装与管理 Skill
             </button>
             <a
               className="secondary-button"
-              href="https://github.com/Devliang24/drun/blob/main/drun-usage/SKILL.md"
+              href="https://github.com/hey67ai/drun/blob/v10.3.0/drun-usage/SKILL.md"
               target="_blank"
               rel="noreferrer"
             >
@@ -484,6 +532,7 @@ function AgentSkillPage() {
         </div>
       </section>
 
+      <SkillManager />
       <section className="agent-skill-section">
         <div className="section-heading">
           <p className="eyebrow">触发场景</p>

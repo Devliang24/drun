@@ -1280,3 +1280,19 @@ code {
 .english-guide pre {
   white-space: pre-wrap;
 }
+
+.skill-options { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 20px; }
+.skill-options button, .skill-options select {
+  padding: 9px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+.skill-options button[aria-pressed='true'] { background: #fd8955; color: #241604; }
+.skill-snippets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px),1fr)); gap:16px; }
+.skill-snippets .code-block { min-width: 0; }
+.skill-snippets code, #manage-skill p { overflow-wrap: anywhere; }
+#manage-skill { scroll-margin-top: 95px; }

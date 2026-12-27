@@ -103,8 +103,8 @@ export const agentSkillContent: AgentSkillContent = {
   title: 'Drun Agent Skill',
   description: '给 Codex / AI Agent 使用的 Drun 深度使用技能说明，帮助它稳定产出可运行 YAML、CLI 命令和排障建议。',
   positioning: [
-    'drun-usage 是仓库内的本地 skill，面向“让 Agent 帮我写、解释、调试 Drun 用例”的场景。',
-    '它不是新的 CLI 功能，也不是普通用户必须安装的插件；它是让 AI 协作者理解 Drun DSL、命令和约束的操作说明。',
+    'drun-usage 是随安装包分发的本地 Skill，面向“让 Agent 帮我写、解释、调试 Drun 用例”的场景。',
+    '使用 drun skill 管理本地技能。仅运行 YAML 用例时无需安装 Skill。',
     '使用时可以直接在提示词里点名 drun-usage skill，并给出接口、链路、错误日志或迁移输入。',
   ],
   triggerScenarios: [
@@ -120,7 +120,7 @@ export const agentSkillContent: AgentSkillContent = {
       title: 'Codex',
       summary: '适合在 Codex 里让 AI 直接生成、解释、修复 Drun YAML 和运行命令。',
       setup: {
-        storagePath: '$CODEX_HOME/skills/drun-usage/SKILL.md，或本机 Codex skills 目录下的 drun-usage/SKILL.md。',
+        storagePath: '项目级 .agents/skills/drun-usage/SKILL.md，与 Pi 共享。',
         keepFiles: '保留 drun-usage/references/ 并放在 SKILL.md 同级目录，方便按场景读取 DSL、运行、报告和排障说明。',
         quickUse: '如果不安装到 skills 目录，直接在仓库内提示“请读取 drun-usage/SKILL.md，并使用 drun-usage skill”。',
       },
@@ -139,7 +139,7 @@ export const agentSkillContent: AgentSkillContent = {
       summary: '适合把 drun-usage 作为项目技能或项目上下文，让 Claude Code 按仓库规则工作。',
       setup: {
         storagePath: '项目内推荐放到 .claude/skills/drun-usage/SKILL.md。',
-        keepFiles: '把 drun-usage/references/ 复制到 .claude/skills/drun-usage/references/，保持 SKILL.md 中的引用路径可用。',
+        keepFiles: '使用 drun skill install --agent claude 安装全部引用文件。',
         quickUse: '不复制时，在 Claude Code 中明确要求“先阅读 drun-usage/SKILL.md，再按其中规则处理”。',
       },
       trigger: '先要求读取 skill 文件，再要求按其中的输出规则生成 Drun 用例或命令。',
@@ -152,19 +152,19 @@ export const agentSkillContent: AgentSkillContent = {
       notes: ['适合项目内长期复用。', '如果使用 .claude/skills，请保持 SKILL.md 和 references 目录结构一致。'],
     },
     {
-      title: 'opencode',
+      title: 'OpenCode',
       summary: '适合用项目规则或自定义命令，把 drun-usage 固化成团队可复用的 Agent 入口。',
       setup: {
-        storagePath: '项目根目录 AGENTS.md 写明使用 drun-usage/SKILL.md；可选创建 .opencode/commands/drun-usage.md。',
-        keepFiles: '仓库内保留 drun-usage/SKILL.md 和 drun-usage/references/，自定义 command 只需要指向这套文件。',
-        quickUse: '不建 command 时，直接提示“请读取 drun-usage/SKILL.md，并按 drun-usage 的输出规则处理”。',
+        storagePath: '项目级 .opencode/skills/drun-usage/SKILL.md。',
+        keepFiles: '使用 drun skill install --agent opencode 安装全部引用文件。',
+        quickUse: '请读取 .opencode/skills/drun-usage/SKILL.md 并按规则处理。',
       },
       trigger: '通过项目规则让 opencode 先读 skill，再用命令或提示词提交具体 Drun 任务。',
       prompt: `请读取 drun-usage/SKILL.md，并按 drun-usage 的输出规则处理下面的 Drun 用例需求。
 
 请不要发散到通用 HTTP 测试理论。
 只使用 Drun 已支持的 YAML DSL、CLI 参数和报告能力。`,
-      notes: ['不把 opencode 包装成原生 skill 机制。', '适合团队把同一套 Drun 规则沉淀到 AGENTS.md 或自定义命令里。'],
+      notes: ['重新打开项目后确认实际加载路径。', '适合团队把同一套 Drun 规则沉淀到 AGENTS.md 或自定义命令里。'],
     },
   ],
   outputRules: [
