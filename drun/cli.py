@@ -25,6 +25,12 @@ from drun.utils.files import has_exact_child
 
 from drun.commands.quick import quick
 
+try:
+    # Typer 0.26+ parses arguments with its own copy of Click.
+    from typer._click.exceptions import UsageError as _TyperUsageError
+except ImportError:
+    _TyperUsageError = click.UsageError
+
 
 def _get_drun_version() -> str:
     """Best-effort version detection for help banner.
@@ -241,7 +247,7 @@ class _DrunRootGroup(typer.core.TyperGroup):
                 if kwargs.get("standalone_mode", True):
                     raise SystemExit(result)
                 return result
-            except click.UsageError:
+            except (click.UsageError, _TyperUsageError):
                 typer.echo(
                     json.dumps(
                         dict(
@@ -275,8 +281,7 @@ class _DrunRootGroup(typer.core.TyperGroup):
                 payload = json.loads(raw[start:])
         except Exception as exc:
             code = 2
-            usage = isinstance(exc, click.UsageError) or type(exc).__name__ in {
-                "BadParameter", "MissingParameter", "NoSuchOption", "UsageError"}
+            usage = isinstance(exc, (click.UsageError, _TyperUsageError))
             payload = json.loads(build_agent_error_json_text(
                 command=names[argv[0]], error_type="argument_error" if usage else "execution_error",
                 message="Invalid command arguments" if usage else f"Execution failed ({type(exc).__name__})"))
@@ -366,6 +371,7 @@ def export_main() -> None:
 
 @app.callback()
 def main(
+    ctx: typer.Context,
     version: Optional[bool] = typer.Option(
         None,
         "--version",
@@ -378,7 +384,6 @@ def main(
     """drun - Zero-code HTTP API test framework"""
     from drun.api.binding import catalogs, policy_override
 
-    ctx = click.get_current_context()
     token = catalogs.set({})
     prior = policy_override.set(None)
     ctx.call_on_close(lambda: catalogs.reset(token))

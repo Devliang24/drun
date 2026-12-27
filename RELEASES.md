@@ -21,6 +21,7 @@
 
 - Recognize nested checks in YAML step lists without extra indentation
 - Locate steps and checks by source line when the first field is an ID
+- Keep CLI contexts and JSON argument errors compatible with Typer's bundled Click
 
 ### 🔧 Changed
 

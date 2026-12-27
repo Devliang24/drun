@@ -23,6 +23,29 @@ def cli(*args, code=0):
     return json.loads(result.stdout)
 
 
+def test_command_context_isolation(tmp_path, monkeypatch):
+    from drun.api.binding import catalogs, policy_override
+
+    project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    outer = {tmp_path.resolve(): None}
+    token = catalogs.set(outer)
+    prior = policy_override.set("off")
+    try:
+        case = Path("tcases/tc_item.yaml")
+        case.write_text("steps: [{name: read, request: {api: jobs.get, path_params: {id: x}}}]")
+        result = cli("r", str(case), "-dry-run", "--contract", "strict", code=2)
+        assert result["error"]["type"] == "validation_error"
+        assert "/limit" in result["error"]["message"]
+        assert catalogs.get() is outer and policy_override.get() == "off"
+        error = cli("coverage", "report", "--min-sent", "101", code=2)
+        assert error["schema_version"] == "drun.assets.v1" and not error["ok"]
+        assert catalogs.get() is outer and policy_override.get() == "off"
+    finally:
+        catalogs.reset(token)
+        policy_override.reset(prior)
+
+
 def test_onboarding(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     Path("tcases").mkdir()
