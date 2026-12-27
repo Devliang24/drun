@@ -48,8 +48,11 @@ dev = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["drun*"]
+include = ["drun", "drun.*"]
 exclude = ["spec*", "tcases*", "tsuites*", "testcases*", "testsuites*"]
+
+[tool.setuptools.cmdclass]
+build_py = "build_skill.BuildSkill"
 
 [tool.setuptools.package-data]
 "drun.server" = ["templates/*.html"]

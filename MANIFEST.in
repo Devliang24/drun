@@ -1,0 +1,3 @@
+include build_skill.py
+include drun-usage/SKILL.md
+include drun-usage/references/*.md
