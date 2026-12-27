@@ -1,5 +1,40 @@
 # Releases
 
+## Release 10.1.0
+
+27 Dec 2026
+
+### 🚀 Added
+
+- Record task history and compare, resume or rerun eligible read-only work
+- Support scoped HTTP actors and rate-limited independent reads
+- Poll read-only endpoints with terminal conditions and bounded attempts
+- Check bounded SSE streams including Chat Completions and Responses
+- Exercise real local HTTP requests and JSON diagnostics with examples/demo.py
+- Add agent-friendly JSON envelope output for `drun r`, `drun c`, and `drun q`
+- Add `drun r -dry-run --json` for structured execution plan previews without sending HTTP requests
+- Add `drun r --changed` to run changed YAML files and direct invoke dependents
+- Add `drun r --max-response-size` to truncate large response bodies while preserving `size_bytes`
+- Add source metadata fields for failed steps and checks to support direct YAML repair
+- Add nested `sub_steps` for invoke results in reports and JSON output
+- Add retry `attempts` details for failed retried steps
+- Add `drun schema --json` to expose the agent JSON contract
+
+### 🐛 Fixed
+
+- Keep stdout valid JSON for `--json` argument, target, environment, request, and YAML diagnostic errors
+- Return a dedicated `changed_error` when `--changed` finds no changed YAML files
+
+### 🔧 Changed
+
+- Update `drun-usage` skill references with agent JSON workflows
+- Update README with agent-friendly JSON usage and `retry` terminology
+- Extract YAML source line lookup helpers into `drun.loader.source_map`
+
+### ⚙️ CI
+
+- Gate releases on Python 3.10–3.14 tests and an installed-wheel exercise
+
 ## Release 10.0.0
 
 3 Jun 2026

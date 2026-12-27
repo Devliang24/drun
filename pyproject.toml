@@ -4,12 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "drun"
-version = "10.0.0"
-description = "Easy-to-use API testing with DevOps automation support"
+version = "10.1.0"
+description = "YAML API testing for developers and AI agents, with CLI, JSON and HTML results"
 requires-python = ">=3.10"
+classifiers = [
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+]
 authors = [{ name = "Drun Team" }]
 readme = "README.md"
 dependencies = [
+  "click>=8.1",
   "httpx>=0.27",
   "pydantic>=2.6",
   "jmespath>=1.0",
@@ -21,6 +29,13 @@ dependencies = [
   "Faker>=24.0",
 ]
 
+[project.urls]
+Homepage = "https://devliang24.github.io/drun/"
+Documentation = "https://devliang24.github.io/drun/#/docs/getting-started"
+Source = "https://github.com/Devliang24/drun"
+Issues = "https://github.com/Devliang24/drun/issues"
+Changelog = "https://github.com/Devliang24/drun/blob/main/RELEASES.md"
+
 [project.scripts]
 drun = "drun.cli:app"
 
@@ -28,6 +43,7 @@ drun = "drun.cli:app"
 dev = [
   "build>=1.2",
   "pytest>=9.0.2",
+  "jsonschema>=4.20",
 ]
 
 [tool.setuptools.packages.find]
