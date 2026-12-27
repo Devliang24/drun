@@ -109,7 +109,7 @@ export const agentSkillContent: AgentSkillContent = {
   ],
   triggerScenarios: [
     { title: '编写或改写 YAML', text: '单接口 Case、文件上传、登录链路、参数化和 caseflow 编排。' },
-    { title: '解释高级 DSL', text: 'invoke、invoke_case_name(s)、repeat、sleep、hooks、request.files、response.save_body_to。' },
+    { title: '解释高级 DSL', text: 'invoke、invoke_case_name(s)、retry、sleep、hooks、request.files、response.save_body_to。' },
     { title: '设计运行命令', text: 'drun r、drun q、环境加载、-vars、-persist-env、报告和 snippet 输出。' },
     { title: '转换与迁移', text: '从 cURL、HAR、Postman、OpenAPI 起步，转换后补 check、extract 和环境变量。' },
     { title: '排障与修复', text: '分析 drun c / drun r 输出，定位 YAML path，给出修复后的片段。' },
@@ -178,7 +178,7 @@ export const agentSkillContent: AgentSkillContent = {
     'step 只能三选一：request、invoke、sleep。',
     'YAML 请求字段使用 request.path 和 request.body，避免写成 request.url 或 request.json。',
     '参数化入口是 config.parameters，顶层 parameters 无效。',
-    '旧 cases: 套件不再作为推荐写法；旧 loop / foreach 请改用 repeat。',
+    '旧 cases: 套件不再作为推荐写法；固定次数执行用 config.parameters，失败后重试用 retry。',
   ],
   promptExamples: [
     {
@@ -274,6 +274,23 @@ export const docPages: ArticlePage[] = [
     icon: PlayCircle,
     sections: [
       {
+        id: 'demo',
+        title: '本地运行三个示例',
+        body: ['在独立 Python 环境运行以下命令。演示只访问本机，先在临时副本中制造一个断言错误，再恢复断言并验证健康检查、任务轮询和流式对话。用浏览器打开 demo.html 查看报告。'],
+        code: { language: 'bash', code: `git clone https://github.com/Devliang24/drun.git
+cd drun
+python -m pip install -e .
+python examples/demo.py --report demo.html` },
+      },
+      {
+        id: 'preview',
+        title: 'Agent 执行前检查',
+        body: ['确认预览包含三个实例，HTTP 请求数为零。实际执行后结合退出码和 outcome 判断结果。用 source_line 定位失败步骤，再核对接口契约。'],
+        code: { language: 'bash', code: `drun schema --json
+drun c examples --json
+drun r examples -env-file examples/demo.env -dry-run --json -secrets mask` },
+      },
+      {
         id: 'when',
         title: '适用场景',
         body: ['第一次使用 Drun，或者你想用最短路径验证本地环境、项目结构和 YAML Case 是否能跑通。'],
@@ -329,7 +346,7 @@ steps:
           language: 'bash',
           code: `drun c tcases/tc_login.yaml
 drun r tcases/tc_login.yaml -env dev
-drun r test_login -env dev`,
+drun r tc_login -env dev`,
         },
       },
       {
@@ -845,7 +862,7 @@ drun r tcases/tc_orders.yaml -env dev`,
     id: 'composition',
     path: '/docs/composition',
     title: '组合复用',
-    description: '用 `caseflow`、`invoke`、`repeat`、`sleep` 和 hooks 组织业务链路。',
+    description: '用 `caseflow`、`invoke`、`retry`、`sleep` 和 hooks 组织业务链路。',
     icon: GitBranch,
     sections: [
       {
@@ -864,16 +881,16 @@ drun r tcases/tc_orders.yaml -env dev`,
 
 caseflow:
   - name: 获取登录态
-    invoke: test_login
+    invoke: tc_login
 
   - name: 查询用户资料
-    invoke: test_profile`,
+    invoke: tc_profile`,
         },
       },
       {
         id: 'full',
         title: '完整示例',
-        body: ['当被调用 YAML 中有多个 Case，可以用 `invoke_case_name` 或 `invoke_case_names` 精确选择。`repeat` 和 `sleep` 适合轮询或等待异步任务。'],
+        body: ['当被调用 YAML 中有多个 Case，可以用 `invoke_case_name` 或 `invoke_case_names` 精确选择。`retry` 和 `sleep` 分别用于失败重试和固定等待。retry: 3 表示最多尝试四次，retry.max 含首次尝试，成功即停止。只读请求可用 poll.until 等待业务条件。'],
         code: {
           language: 'yaml',
           code: `config:
@@ -881,19 +898,19 @@ caseflow:
 
 caseflow:
   - name: 登录
-    invoke: test_auth
+    invoke: tc_auth
     invoke_case_name: 登录成功
 
   - name: 创建订单
-    invoke: test_order
+    invoke: tc_order
     invoke_case_names: [创建普通订单, 创建优惠订单]
 
   - name: 等待订单入库
     sleep: 2000
 
   - name: 轮询订单状态
-    invoke: test_order_status
-    repeat: 3`,
+    invoke: tc_order_status
+    retry: {max: 3, every: 1s}`,
         },
       },
       {
@@ -928,21 +945,21 @@ drun r tsuites/smoke.yaml -env dev -failfast`,
 
 caseflow:
   - name: 登录成功
-    invoke: test_auth
+    invoke: tc_auth
     invoke_case_name: 登录成功
 
   - name: 查询用户资料
-    invoke: test_profile
+    invoke: tc_profile
 
   - name: 提交业务动作
-    invoke: test_submit_order
+    invoke: tc_submit_order
 
   - name: 等待异步处理
     sleep: 2000
 
   - name: 查询处理结果
-    invoke: test_order_status
-    repeat: 3`,
+    invoke: tc_order_status
+    retry: {max: 3, every: 1s}`,
         },
       },
       {
@@ -977,7 +994,7 @@ caseflow:
           language: 'bash',
           code: `drun c tcases
 drun r tcases -env dev
-drun r test_login -env dev`,
+drun r tc_login -env dev`,
         },
       },
       {

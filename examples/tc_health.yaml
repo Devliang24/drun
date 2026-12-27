@@ -1,0 +1,9 @@
+config:
+  name: Service readiness
+  base_url: ${ENV(BASE_URL)}
+steps:
+  - name: Read health
+    request: {method: GET, path: /health}
+    check:
+      - eq: [status_code, 200]
+      - eq: [$.state, ready]

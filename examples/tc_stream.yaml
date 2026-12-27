@@ -1,0 +1,18 @@
+config:
+  name: Chat completion stream
+  base_url: ${ENV(BASE_URL)}
+steps:
+  - name: Verify terminal event
+    request:
+      method: POST
+      path: /v1/chat/completions
+      body:
+        model: demo
+        messages: [{role: user, content: hello}]
+        stream: true
+      stream: true
+      stream_protocol: chat
+    check:
+      - eq: [status_code, 200]
+      - eq: [stream.completed, true]
+      - gt: [stream.output_text_length, 0]

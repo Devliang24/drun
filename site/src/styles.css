@@ -1265,3 +1265,18 @@ code {
     font-size: 12px;
   }
 }
+
+.english-guide {
+  width: min(820px, 92%);
+  margin: 40px auto 80px;
+  overflow-wrap: anywhere;
+}
+
+.english-guide section {
+  margin-top: 32px;
+  line-height: 1.7;
+}
+
+.english-guide pre {
+  white-space: pre-wrap;
+}

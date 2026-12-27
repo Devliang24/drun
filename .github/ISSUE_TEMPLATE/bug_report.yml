@@ -1,0 +1,22 @@
+name: Bug report
+description: Report a reproducible problem with synthetic data
+body:
+  - type: input
+    id: versions
+    attributes:
+      label: Drun, Python and OS versions
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal YAML and commands
+      description: Remove credentials, personal data and private URLs. See SECURITY.md for sensitive issues.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual results
+    validations:
+      required: true

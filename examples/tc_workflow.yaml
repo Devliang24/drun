@@ -1,0 +1,20 @@
+config:
+  name: Follow a job
+  base_url: ${ENV(BASE_URL)}
+steps:
+  - name: Read latest job
+    request: {method: GET, path: /latest}
+    extract:
+      job: $.id
+    check:
+      - eq: [status_code, 200]
+
+  - name: Wait for completion
+    request: {method: GET, path: /jobs/$job}
+    poll:
+      interval: 10ms
+      timeout: 5s
+      max_attempts: 3
+      until: [{eq: ['$.state', done]}]
+    check:
+      - eq: [$.state, done]

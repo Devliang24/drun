@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest an improvement to Drun
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What workflow is difficult today?
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Suggested behavior and example
+      description: Use synthetic inputs and explain what a successful result would look like.
+    validations:
+      required: true

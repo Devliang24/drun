@@ -1,3 +1,4 @@
+import { EnglishGuide } from './EnglishGuide';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
@@ -40,6 +41,7 @@ const legacyRouteRedirects: Record<string, string> = {
 
 function routeFromHash() {
   const raw = window.location.hash.replace(/^#/, '');
+  if (!raw && !navigator.language.startsWith('zh')) return '/en';
   if (!raw || raw === '/') {
     return '/';
   }
@@ -89,7 +91,8 @@ function CodeBlock({ sample, compact = false, wrap = false }: { sample: CodeSamp
 
 function Header({ route }: { route: string }) {
   const [open, setOpen] = useState(false);
-  const nav = [
+  const nav = route === '/en' ? [{ label: 'English guide', path: '/en' }, { label: '中文', path: '/' }] : [
+    { label: 'English', path: '/en' },
     { label: '首页', path: '/' },
     { label: '文档', path: '/docs/getting-started' },
     { label: '排障', path: '/docs/troubleshooting' },
@@ -156,7 +159,7 @@ function HomePage() {
     {
       icon: GitBranch,
       title: '把真实业务链路串起来',
-      text: '用 invoke、caseflow、repeat、sleep 组合登录后链路、异步轮询和跨 Case 复用，适合团队沉淀冒烟与回归场景。',
+      text: '用 invoke、caseflow、retry、sleep 组合登录后链路、异步轮询和跨 Case 复用，适合团队沉淀冒烟与回归场景。',
     },
     {
       icon: CheckCircle2,
@@ -200,7 +203,7 @@ function HomePage() {
   const capabilities = [
     { icon: Terminal, title: '请求建模', text: 'method、path、headers、body、data、files、auth、stream' },
     { icon: Repeat2, title: '数据驱动', text: 'config.parameters、CSV、product、zip' },
-    { icon: GitBranch, title: '链路编排', text: 'caseflow、invoke、invoke_case_name(s)、repeat、sleep' },
+    { icon: GitBranch, title: '链路编排', text: 'caseflow、invoke、invoke_case_name(s)、retry、sleep' },
     { icon: ServerCog, title: '环境运行', text: 'drun r、drun c、-env、-vars、-failfast、-persist-env' },
     { icon: FileJson2, title: '报告输出', text: 'HTML、JSON、Allure、curl snippet、保存响应体、CSV 导出' },
     { icon: Wrench, title: '调试迁移', text: 'drun q、cURL / HAR / Postman / OpenAPI 转 YAML、export curl' },
@@ -228,7 +231,7 @@ function HomePage() {
             <p className="eyebrow">YAML-driven HTTP API testing</p>
             <h1>Drun</h1>
             <p className="product-lead">
-              用 YAML 把接口调试、链路测试、环境变量、诊断排障和报告输出沉淀成团队可维护的测试资产。
+              用 YAML 编写 API 测试，在终端、CI 和 AI Agent 中运行。用 HTML 查看结果，用 JSON 定位失败的断言。
             </p>
             <div className="hero-command" aria-label="快速开始命令">
               <span>$</span>
@@ -742,17 +745,18 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    document.title = currentPage
+    document.documentElement.lang = route === '/en' ? 'en' : 'zh-CN';
+    document.title = route === '/en' ? 'Drun | API testing for developers and AI agents' : currentPage
       ? `${currentPage.title} | Drun 文档站`
       : isAgentSkillRoute
         ? 'Agent Skill | Drun 文档站'
         : 'Drun 文档站';
-  }, [currentPage, isAgentSkillRoute]);
+  }, [route, currentPage, isAgentSkillRoute]);
 
   return (
     <div className="app-shell">
       <Header route={route} />
-      {route === '/' ? (
+      {route === '/en' ? <EnglishGuide /> : route === '/' ? (
         <HomePage />
       ) : isAgentSkillRoute ? (
         <AgentSkillPage />
@@ -761,7 +765,7 @@ export function App() {
       ) : (
         <NotFound />
       )}
-      <Footer />
+      {route !== '/en' && <Footer />}
     </div>
   );
 }
