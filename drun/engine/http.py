@@ -32,109 +32,9 @@ class HTTPClient:
     def close(self) -> None:
         self.client.close()
 
-    def _parse_sse_stream(self, response: httpx.Response, start_time: float) -> Dict[str, Any]:
-        """Parse Server-Sent Events (SSE) stream"""
-        events: List[Dict[str, Any]] = []
-        raw_chunks: List[str] = []
-        
-        try:
-            current_event: Dict[str, Any] = {}
-            current_data_lines: List[str] = []
-            
-            for line in response.iter_lines():
-                current_time_ms = (time.perf_counter() - start_time) * 1000.0
-                raw_chunks.append(line + "\n")
-                
-                # Empty line marks end of event
-                if not line or line.strip() == "":
-                    if current_data_lines:
-                        # Join data lines and try to parse as JSON
-                        data_str = "\n".join(current_data_lines)
-                        
-                        # Handle [DONE] marker
-                        if data_str.strip() == "[DONE]":
-                            events.append({
-                                "index": len(events),
-                                "timestamp_ms": current_time_ms,
-                                "event": current_event.get("event", "done"),
-                                "data": None
-                            })
-                        else:
-                            # Try to parse as JSON
-                            try:
-                                data_obj = json.loads(data_str)
-                            except json.JSONDecodeError:
-                                data_obj = data_str
-                            
-                            events.append({
-                                "index": len(events),
-                                "timestamp_ms": current_time_ms,
-                                "event": current_event.get("event", "message"),
-                                "data": data_obj
-                            })
-                        
-                        # Reset for next event
-                        current_event = {}
-                        current_data_lines = []
-                    continue
-                
-                # Parse SSE fields
-                if ":" in line:
-                    field, _, value = line.partition(":")
-                    field = field.strip()
-                    value = value.lstrip()
-                    
-                    if field == "data":
-                        current_data_lines.append(value)
-                    elif field == "event":
-                        current_event["event"] = value
-                    elif field == "id":
-                        current_event["id"] = value
-                    elif field == "retry":
-                        current_event["retry"] = value
-        
-        except Exception as e:
-            # Add error event if stream parsing fails
-            events.append({
-                "index": len(events),
-                "timestamp_ms": (time.perf_counter() - start_time) * 1000.0,
-                "event": "error",
-                "data": {"error": str(e)}
-            })
-        
-        # Calculate summary
-        summary = {
-            "event_count": len(events),
-            "first_chunk_ms": events[0]["timestamp_ms"] if events else 0,
-            "last_chunk_ms": events[-1]["timestamp_ms"] if events else 0
-        }
-        
-        # Extract progressive content for display (OpenAI format)
-        progressive_content = []
-        accumulated = ""
-        for event in events:
-            data = event.get("data")
-            if data and isinstance(data, dict):
-                # Try to extract content from OpenAI streaming format
-                choices = data.get("choices", [])
-                if choices and isinstance(choices, list) and len(choices) > 0:
-                    delta = choices[0].get("delta", {})
-                    if isinstance(delta, dict):
-                        content = delta.get("content", "")
-                        if content:  # Only record non-empty content
-                            accumulated += content
-                            progressive_content.append({
-                                "index": len(progressive_content) + 1,
-                                "timestamp_ms": event.get("timestamp_ms", 0),
-                                "content": accumulated
-                            })
-        
-        return {
-            "stream_events": events,
-            "stream_raw_chunks": raw_chunks,
-            "stream_summary": summary,
-            "progressive_content": progressive_content
-        }
+    def _parse_sse_stream(self, response, start_time, protocol="auto", limit=4194304, deadline=None):
+        from drun.engine.sse import parse_stream
+        return parse_stream(response, start_time, protocol, limit, deadline)
 
     def request(self, req: Dict[str, Any]) -> Dict[str, Any]:
         method = req.get("method", "GET")
@@ -193,6 +93,11 @@ class HTTPClient:
 
                 # Use streaming timeout if specified
                 actual_timeout = stream_timeout if stream_timeout else timeout
+                deadline = req.get("stream_deadline")
+                if deadline is not None:
+                    actual_timeout = min(actual_timeout or deadline, deadline)
+                if not any(k.lower() == "accept-encoding" for k in (*headers, *self.headers)):
+                    headers = {**headers, "Accept-Encoding": "identity"}
 
                 with self.client.stream(
                     method=method,
@@ -209,7 +114,8 @@ class HTTPClient:
                     elapsed_ms = (time.perf_counter() - start_time) * 1000.0
 
                     # Parse SSE stream
-                    stream_data = self._parse_sse_stream(resp, start_time)
+                    stream_data = self._parse_sse_stream(resp, start_time, req.get("stream_protocol") or "auto",
+                                                         req.get("stream_limit") or 4194304, deadline)
 
                     result = {
                         "status_code": resp.status_code,

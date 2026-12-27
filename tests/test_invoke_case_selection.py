@@ -184,7 +184,8 @@ caseflow:
         )
 
         self.assertEqual(runner.called_case_names, ["Case B"])
-        self.assertEqual([r.name for r in results], ["Case B::step"])
+        self.assertEqual([r.name for r in results], ["Invoke selected case"])
+        self.assertEqual([r.name for r in results[0].sub_steps], ["Case B::step"])
 
     @patch("drun.runner.invoke.resolve_invoke_path")
     @patch("drun.runner.invoke.load_yaml_file")
@@ -344,8 +345,10 @@ caseflow:
         )
 
         self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].name, "Invoke flow")
+        self.assertEqual(len(results[0].sub_steps), 1)
         self.assertEqual(
-            results[0].name,
+            results[0].sub_steps[0].name,
             "Case A::step",
         )
 

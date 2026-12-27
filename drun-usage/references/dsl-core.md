@@ -8,7 +8,7 @@
 - `config` 常用字段：`name`、`base_url`、`variables`、`headers`、`timeout`、`verify`、`tags`
 - 每个 step 只能拥有一个执行目标：`request`、`invoke` 或 `sleep`
 - 请求体字段在 YAML 中写 `body`，不要写 `json`
-- request 常用控制字段：`auth`、`timeout`、`verify`、`allow_redirects`、`stream`、`stream_timeout`
+- request 常用控制字段：`auth`、`timeout`、`verify`、`allow_redirects`、`stream`、`stream_timeout`、`stream_deadline`、`stream_limit`
 - 提取与检查对响应体统一使用 `$...` 表达式；元数据用 `status_code` 或 `headers.<name>`
 
 ## 最小可运行 YAML
@@ -46,7 +46,7 @@ drun r tcases/tc_user_detail.yaml -env dev
 - 变量可直接写 `$var` 或 `${expr}`
 - 环境变量优先用 `${ENV(KEY)}`
 - 常用内建函数包括 `${uuid()}`、`${now()}`、`${random_int(1000,9999)}`
-- 请求渲染、`repeat`、`sleep`、`skip` 在执行时会走严格渲染；缺变量或表达式运行报错会在发请求前失败，不会静默吞掉
+- 请求渲染、`retry`、`sleep`、`skip` 在执行时会走严格渲染；缺变量或表达式运行报错会在发请求前失败，不会静默吞掉
 
 ```yaml
 config:

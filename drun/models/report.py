@@ -46,16 +46,24 @@ class NotifyResult(BaseModel):
 
 
 class CheckResult(BaseModel):
+    assertion_id: str | None = None
     check: str
     comparator: str
     expect: Any
     actual: Any
     passed: bool
     message: Optional[str] = None
+    source_file: Optional[str] = None
+    source_line: Optional[int] = None
 
 
 class StepResult(BaseModel):
+    step_id: str | None = None
+    actor: str | None = None
+    category: str | None = None
     name: str
+    source_file: Optional[str] = None
+    source_line: Optional[int] = None
     origin_step_name: Optional[str] = None
     attempt: Optional[int] = None
     attempt_total: Optional[int] = None
@@ -67,10 +75,14 @@ class StepResult(BaseModel):
     status: str  # passed|failed|skipped
     duration_ms: float = 0.0
     error: Optional[str] = None
+    sub_steps: List["StepResult"] = Field(default_factory=list)
+    attempts: List["StepResult"] = Field(default_factory=list)
     # httpstat 字段已移除
 
 
 class CaseInstanceResult(BaseModel):
+    case_id: str | None = None
+    instance_id: str | None = None
     name: str
     parameters: Dict[str, Any] = Field(default_factory=dict)
     steps: List[StepResult] = Field(default_factory=list)

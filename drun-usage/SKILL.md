@@ -10,11 +10,12 @@ description: 面向 drun 深度使用与实战生成的跨 Agent skill，适用�
 ## 触发范围
 
 - 编写或改写 `drun` 用例、`caseflow`、上传场景、登录链路
-- 解释高级 DSL：`invoke`、`invoke_case_name`、`invoke_case_names`、`repeat`、`sleep`、hooks、参数化
+- 解释高级 DSL：`invoke`、`invoke_case_name`、`invoke_case_names`、`retry`、`sleep`、hooks、参数化
 - 设计 `drun r` / `drun q` 命令、环境加载方案、`-persist-env`
 - 使用 `drun o` / `drun w` / `drun e curl`
 - 解释 JSON / HTML / Allure / snippet / `drun s`
 - 基于 `drun` 错误日志做排障和修正
+- 任务中断或定向复跑时先查 `drun history RUN_ID --handoff`，按 [交接与依赖规则](references/agent-usage.md) 核对回执
 
 ## 非触发范围
 
@@ -27,7 +28,7 @@ description: 面向 drun 深度使用与实战生成的跨 Agent skill，适用�
 1. 先判断问题类型，只读取必要 reference，不要一次性加载全部文档。
 2. 以仓库代码与测试为准；README 和实现冲突时，跟实现。
 3. 默认中文输出，先给可运行 YAML 或 CLI 命令，再补关键字段解释。
-4. 优先使用当前仓库已支持的能力：`invoke_case_name`、`invoke_case_names`、`sleep`、`repeat`、`request.files`、`request.auth`、`request.stream`、`response.save_body_to`、`export.csv`、`-persist-env`、`-secrets`、`-snippet`、`drun o`、`drun e curl`、`drun s`。
+4. 优先使用当前仓库已支持的能力：`invoke_case_name`、`invoke_case_names`、`sleep`、`retry`、`request.files`、`request.auth`、`request.stream`、`response.save_body_to`、`export.csv`、`-persist-env`、`-secrets`、`-snippet`、`drun o`、`drun e curl`、`drun s`。
 5. 不虚构未实现 DSL、兼容字段或旧命令。
 
 ## 引用导航
@@ -40,7 +41,7 @@ description: 面向 drun 深度使用与实战生成的跨 Agent skill，适用�
 - 维护同步规则：`references/maintenance.md`
 - DSL、模板、上传：`references/dsl-core.md`
 - `r` 目标、环境优先级、`-vars`、`-persist-env`：`references/execution-and-env.md`
-- `caseflow`、`invoke`、`repeat`、`sleep`、hooks、参数化：`references/composition-and-reuse.md`
+- `caseflow`、`invoke`、`retry`、`sleep`、hooks、参数化：`references/composition-and-reuse.md`
 - `q`、`drun o`、`drun w`、`drun e curl`：`references/debug-convert-export.md`
 - JSON/HTML/Allure/snippet/`drun s`：`references/reports-and-outputs.md`
 - 常见错误与修正：`references/troubleshooting.md`
@@ -63,7 +64,7 @@ description: 面向 drun 深度使用与实战生成的跨 Agent skill，适用�
   - YAML 请求字段用 `request.path` 和 `request.body`，不要写 `request.url` 或 `request.json`
   - `config.parameters` 才是参数化入口，顶层 `parameters` 无效
   - CSV 参数化当前不支持按行过滤；不要虚构 `rows` / `where` 之类 DSL
-  - 旧 `cases:` 套件已不支持；旧 `loop` / `foreach` 已废弃，请用 `repeat`
+  - 旧 `cases:` 套件已不支持；旧 `loop` / `foreach` 已废弃，请用 `retry`
 - 如果用户只问单个点，只回答该点，不输出整本手册。
 
 ## Ask Only If Blocked

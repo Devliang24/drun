@@ -42,6 +42,7 @@ def evaluate_checks(
             msg = f"Check failed: {check_str} {v.comparator} {expect_rendered!r} (actual={actual!r}){addon}"
         check_results.append(
             CheckResult(
+                assertion_id=v.id or f"A{len(check_results)+1}",
                 check=str(check_str),
                 comparator=v.comparator,
                 expect=to_report_safe(expect_rendered),

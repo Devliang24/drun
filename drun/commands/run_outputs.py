@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import re
 import shlex
 import unicodedata
@@ -46,12 +47,106 @@ class RunPlanContext:
     response_headers: bool
     httpx_logs: bool
     snippet_lang: str
+    selection: dict | None = None
 
 
 SnippetWriter = Callable[
     [List[tuple[Case, Dict[str, str]]], str, str, Dict[str, Any], Any],
     None,
 ]
+
+
+def build_agent_error_json_text(
+    *,
+    command: str,
+    error_type: str,
+    message: str,
+    code: str | None = None,
+    file: str | None = None,
+    line: int | None = None,
+    path: str | None = None,
+    hint: str | None = None,
+    source_line: str | None = None,
+) -> str:
+    return json.dumps(
+        {
+            "schema_version": "drun.agent.v1",
+            "ok": False,
+            "command": command,
+            "outcome": "error",
+            "data": None,
+            "error": {
+                "type": error_type,
+                "code": code,
+                "message": message,
+                "file": file,
+                "line": line,
+                "path": path,
+                "hint": hint,
+                "source_line": source_line,
+            },
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+
+
+def build_agent_run_envelope(
+    *,
+    report: RunReport,
+    context: RunPlanContext,
+    include_all_cases: bool = False,
+    summary_only: bool = False,
+) -> Dict[str, Any]:
+    """Build the stable machine-readable envelope for `drun r --json`."""
+    summary = dict(report.summary or {})
+    failed_count = int(summary.get("failed", 0) or 0)
+    selected_cases = [
+        case for case in report.cases if include_all_cases or case.status != "passed"
+    ]
+    plan = {
+        "target": context.target,
+        "environment": context.environment,
+        "env_file": context.env_file,
+        "base_url": _mask_url_userinfo(context.base_url, reveal_secrets=context.reveal_secrets),
+        "files_count": context.files_count,
+        "cases_count": context.cases_count,
+        "case_instances_count": context.case_instances_count,
+        "tag_filter": context.tag_filter,
+        "case_selector": context.case_selector or [],
+        "failfast": context.failfast,
+        "selection": context.selection or {},
+    }
+    return {
+        "schema_version": "drun.agent.v1",
+        "ok": True,
+        "command": "run",
+        "outcome": "failed" if failed_count > 0 else "passed",
+        "data": {
+            "plan": plan,
+            "summary": summary,
+            "cases": [] if summary_only else [case.model_dump() for case in selected_cases],
+        },
+        "error": None,
+    }
+
+
+def build_agent_run_json_text(
+    *,
+    report: RunReport,
+    context: RunPlanContext,
+    include_all_cases: bool = False,
+    summary_only: bool = False,
+) -> str:
+    return json.dumps(
+        build_agent_run_envelope(
+            report=report,
+            context=context,
+            include_all_cases=include_all_cases, summary_only=summary_only,
+        ),
+        ensure_ascii=False,
+        indent=2,
+    )
 
 
 def render_key_value_block(title: str, rows: List[Tuple[str, Any]]) -> str:
@@ -229,6 +324,9 @@ def normalize_summary_rows(report: RunReport) -> List[Tuple[str, str]]:
         ]
     )
 
+    for key in ("planned", "not_started", "recovered"):
+        if key in s:
+            rows.append((key.replace("_", " ").title(), str(s[key])))
     steps_total = int(s.get("steps_total", 0) or 0)
     steps_passed = int(s.get("steps_passed", 0) or 0)
     steps_failed = int(s.get("steps_failed", 0) or 0)

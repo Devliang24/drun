@@ -8,7 +8,7 @@
 
 ```bash
 drun r tcases -env dev
-drun r test_login -env dev
+drun r tc_login -env dev
 drun r tcases/tc_login.yaml -env dev
 drun r tsuites/ts_login_flow.yaml -env dev
 drun r tcases:登录,查询资料 -env dev
@@ -17,7 +17,7 @@ drun r tcases -env dev -k "smoke and not slow"
 
 说明：
 
-- `test_login` 这类无扩展名写法会优先在 `tcases/`、`tsuites/` 里搜索
+- `tc_login` 这类无扩展名写法会优先在 `tcases/`、`tsuites/` 里搜索
 - `:case1,case2` 按 case 名精确匹配
 - case 选择器只负责过滤；实际执行顺序仍按文件发现顺序和源文件内 case 顺序，不按 `:case2,case1` 的书写顺序重排
 - 选择器未命中时，错误信息会回显 `requested=[...] available=[...]`

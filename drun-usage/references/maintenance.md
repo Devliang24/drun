@@ -8,7 +8,7 @@
 
 - CLI 命令、参数、默认行为或帮助输出变化。
 - YAML DSL 字段、字段位置、默认值、兼容 alias 或废弃字段变化。
-- `check`、`extract`、`caseflow`、`invoke`、`invoke_case_name`、`invoke_case_names`、`repeat`、`sleep` 行为变化。
+- `check`、`extract`、`caseflow`、`invoke`、`invoke_case_name`、`invoke_case_names`、`retry`、`sleep` 行为变化。
 - Request Step 的 `request.files`、`request.auth`、`request.stream`、`response.save_body_to`、`export.csv` 行为变化。
 - 报告、JSON、HTML、Allure、snippet、`drun s` 输出或目录行为变化。
 - YAML 诊断错误码、错误提示、hint、example 或修复建议变化。
@@ -23,7 +23,7 @@
 | Step Lifecycle / Executable Target | `composition-and-reuse.md`、`dsl-core.md`、`yaml-fields.md` |
 | `check` / `extract` 行为 | `dsl-core.md`、`yaml-fields.md`、`recipes.md`、`troubleshooting.md` |
 | `caseflow` / `invoke` 行为 | `composition-and-reuse.md`、`recipes.md`、`troubleshooting.md` |
-| `repeat` / `sleep` 行为 | `composition-and-reuse.md`、`yaml-fields.md`、`anti-patterns.md` |
+| `retry` / `sleep` 行为 | `composition-and-reuse.md`、`yaml-fields.md`、`anti-patterns.md` |
 | 报告 / snippet / `drun s` | `reports-and-outputs.md`、`cli-cheatsheet.md`、`recipes.md` |
 | 错误码或诊断提示 | `troubleshooting.md`、`anti-patterns.md` |
 | `drun q` / `drun o` / `drun e curl` | `debug-convert-export.md`、`cli-cheatsheet.md`、`recipes.md` |
@@ -44,19 +44,19 @@
 修改 skill 后至少运行：
 
 ```bash
-/Users/liang/ai-work/.venv/bin/python -m pytest tests/test_drun_usage_skill.py -q
+python -m pytest tests/test_drun_usage_skill.py -q
 ```
 
 如果同时修改了 drun 行为，运行全量测试：
 
 ```bash
-/Users/liang/ai-work/.venv/bin/python -m pytest -q
+python -m pytest -q
 ```
 
 如需核对 CLI 帮助：
 
 ```bash
-/Users/liang/ai-work/.venv/bin/python -m drun.cli --help
+python -m drun.cli --help
 ```
 
 遵循仓库发布约定：版本发布只走 GitHub Action；除非用户明确要求，不在本地执行发布打包检查。

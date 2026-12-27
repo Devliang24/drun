@@ -41,6 +41,11 @@ class StepLifecycleResult:
     last_response: Dict[str, Any] | None = None
 
 
+def _local_error(result: StepResult) -> bool:
+    return bool(result.response.get("save_error") or result.category == "artifact_error"
+                or any(_local_error(child) for child in result.sub_steps))
+
+
 class StepLifecycle:
     def __init__(self, runner: RunnerProtocol) -> None:
         self.runner = runner
@@ -271,11 +276,12 @@ class StepLifecycle:
 
         last_response: Dict[str, Any] | None = None
 
-        rendered_base_step_name = self._render_step_name(
-            step, context.ctx.get_merged(context.global_vars), context
+        retry_max = 1 if getattr(runner, "no_retry", False) else get_retry_max(step.retry)
+        first_variables = runner._build_retry_variables(
+            context.ctx.get_merged(context.global_vars), 1, retry_max
         )
+        rendered_base_step_name = self._render_step_name(step, first_variables, context)
 
-        retry_max = get_retry_max(step.retry)
         retry_every = get_retry_every(step.retry)
 
         # --- skip decision (once) ---
@@ -325,14 +331,16 @@ class StepLifecycle:
         )
 
         # --- setup hooks (once) ---
-        variables = context.ctx.get_merged(context.global_vars)
+        variables = first_variables
+        # Only setup hooks consume this preview. Avoid evaluating dynamic templates
+        # twice on normal requests.
         req_rendered = render_request_for_setup(
             runner=runner,
             step=step,
             variables=variables,
             funcs=context.funcs,
             envmap=context.envmap,
-        )
+        ) if step.setup_hooks else {}
         setup_meta = {
             "step_name": step.name,
             "case_name": context.case_name,
@@ -370,6 +378,7 @@ class StepLifecycle:
 
         # --- retry loop ---
         final_sr: StepResult | None = None
+        attempt_results: List[StepResult] = []
         final_variables = variables
         # teardown offset — rebuild ctx vars with base so hooks see latest state
         teardown_variables_final: Dict[str, Any] | None = None
@@ -398,7 +407,7 @@ class StepLifecycle:
             request_projection = finalize_request_projection(
                 runner=runner,
                 rendered_request=req_rendered_attempt,
-                variables=attempt_vars,
+                variables={} if step.actor else attempt_vars,
             )
             req_rendered_attempt = request_projection.runtime_request
 
@@ -412,35 +421,51 @@ class StepLifecycle:
 
             # --- HTTP request ---
             try:
-                resp_obj = client.request(req_rendered_attempt)
+                if step.poll:
+                    from drun.runner.checking import evaluate_checks
+                    from drun.runner.polling import poll_request
+
+                    def evaluate(rules, response):
+                        return evaluate_checks(runner=runner, check_rules=rules, variables=attempt_vars,
+                                               funcs=context.funcs, envmap=context.envmap, resp_obj=response)[0]
+
+                    gate = getattr(runner, "before_request", None)
+                    resp_obj = poll_request(client, req_rendered_attempt, step.poll, evaluate,
+                                            (lambda: gate(step.actor)) if gate else None)
+                else:
+                    if getattr(runner, "before_request", None):
+                        runner.before_request(step.actor)
+                    resp_obj = client.request(req_rendered_attempt)
             except Exception as e:
                 if runner.log:
                     runner.log.warning(
                         f"[RETRY] Request error attempt {attempt}/{retry_max}: {e}"
                     )
+                sr = self._build_request_error_result(
+                    request_projection=request_projection,
+                    rendered_step_name=rendered_step_name,
+                    iteration_step_name=iteration_step_name,
+                    attempt=attempt,
+                    attempt_total=retry_max,
+                    error=str(e),
+                )
+                sr.category = "timeout" if "timeout" in type(e).__name__.lower() else "network_error"
+                sr.source_file = step.source_file or context.source
+                sr.source_line = step.source_line
+                attempt_results.append(sr)
                 if attempt >= retry_max:
                     # last attempt exhausted
-                    sr = self._build_request_error_result(
-                        request_projection=request_projection,
-                        rendered_step_name=rendered_step_name,
-                        iteration_step_name=iteration_step_name,
-                        attempt=attempt,
-                        attempt_total=retry_max,
-                        error=str(e),
-                    )
                     final_sr = sr
                     break
                 sleep_every(retry_every, attempt)
                 continue
 
             last_response = resp_obj
-            request_projection = finalize_request_projection(
-                runner=runner,
-                rendered_request=req_rendered_attempt,
-                variables=attempt_vars,
-                response_url=resp_obj.get("url"),
-            )
-            req_rendered_attempt = request_projection.runtime_request
+            if resp_obj.get("url") and resp_obj["url"] != req_rendered_attempt.get("path"):
+                request_projection = finalize_request_projection(
+                    runner=runner, rendered_request=req_rendered_attempt,
+                    variables={} if step.actor else attempt_vars, response_url=resp_obj["url"],
+                )
             self._log_response(resp_obj)
 
             # --- process outcome (check / extract / export) ---
@@ -453,16 +478,25 @@ class StepLifecycle:
                     ctx=context.ctx,
                     global_vars=context.global_vars,
                     attempt=attempt,
+                    attempt_total=retry_max,
                     funcs=context.funcs,
                     envmap=context.envmap,
                 ),
             )
+            if step.poll:
+                outcome.report_response["polls"] = resp_obj["polls"]
+                if resp_obj.get("poll_error"):
+                    outcome.error = resp_obj["poll_error"]
+                    outcome.step_failed = True
+            self._apply_check_source_locations(context, outcome.checks)
             final_variables = outcome.variables
 
             if not outcome.step_failed:
                 # passed — build success result
                 sr = StepResult(
                     name=rendered_step_name,
+                    source_file=step.source_file or context.source,
+                    source_line=step.source_line,
                     origin_step_name=iteration_step_name,
                     attempt=attempt,
                     attempt_total=retry_max,
@@ -488,21 +522,32 @@ class StepLifecycle:
                 runner.log.warning(
                     f"[RETRY] Check failed attempt {attempt}/{retry_max}"
                 )
-            if attempt >= retry_max:
-                sr = StepResult(
-                    name=rendered_step_name,
-                    origin_step_name=iteration_step_name,
-                    attempt=attempt,
-                    attempt_total=retry_max,
-                    status="failed",
-                    request=request_projection.report_request,
-                    response=outcome.report_response,
-                    curl=request_projection.curl,
-                    checks=outcome.checks,
-                    extracts=outcome.extracts,
-                    duration_ms=resp_obj.get("elapsed_ms") or 0.0,
-                    error=outcome.error,
-                )
+            sr = StepResult(
+                name=rendered_step_name,
+                source_file=step.source_file or context.source,
+                source_line=step.source_line,
+                origin_step_name=iteration_step_name,
+                attempt=attempt,
+                attempt_total=retry_max,
+                status="failed",
+                request=request_projection.report_request,
+                response=outcome.report_response,
+                curl=request_projection.curl,
+                checks=outcome.checks,
+                extracts=outcome.extracts,
+                duration_ms=resp_obj.get("elapsed_ms") or 0.0,
+                error=outcome.error,
+            )
+            if resp_obj.get("stream_summary", {}).get("error"):
+                sr.category = "stream_error"
+                sr.error = resp_obj["stream_summary"]["error"]
+            if step.actor and resp_obj.get("status_code") in (401, 403):
+                sr.category = "authentication_error"
+                outcome.error = "actor_authentication_failed"
+            if step.poll and outcome.error and not sr.category:
+                sr.category = outcome.error
+            attempt_results.append(sr)
+            if outcome.error or attempt >= retry_max:
                 final_sr = sr
                 if runner.log:
                     runner.log.error(
@@ -523,7 +568,10 @@ class StepLifecycle:
                 error="step did not produce a result",
             )
 
-        td_vars = teardown_variables_final or context.ctx.get_merged(context.global_vars)
+        if retry_max > 1 and attempt_results:
+            final_sr.attempts = [result.model_copy(deep=True) for result in attempt_results]
+
+        td_vars = teardown_variables_final or final_variables
         teardown_meta: Dict[str, Any] = {
             "step_name": step.name,
             "case_name": context.case_name,
@@ -560,11 +608,12 @@ class StepLifecycle:
         step = context.step
         runner = self.runner
 
-        rendered_base_step_name = self._render_step_name(
-            step, context.ctx.get_merged(context.global_vars), context
+        retry_max = 1 if getattr(runner, "no_retry", False) else get_retry_max(step.retry)
+        first_variables = runner._build_retry_variables(
+            context.ctx.get_merged(context.global_vars), 1, retry_max
         )
+        rendered_base_step_name = self._render_step_name(step, first_variables, context)
 
-        retry_max = get_retry_max(step.retry)
         retry_every = get_retry_every(step.retry)
 
         # --- skip decision (once) ---
@@ -606,6 +655,7 @@ class StepLifecycle:
                 ]
             )
 
+        invoke_history = []
         # --- retry loop ---
         for attempt in range(1, retry_max + 1):
             attempt_vars_raw = context.ctx.get_merged(context.global_vars)
@@ -634,7 +684,16 @@ class StepLifecycle:
                 source=context.source,
             )
 
+            for result in invoke_results:
+                result.attempt = attempt
+                result.attempt_total = retry_max
+                if invoke_history:
+                    result.attempts = list(invoke_history)
             any_failed = any(r.status == "failed" for r in invoke_results)
+            if any_failed and any(_local_error(r) for r in invoke_results):
+                all_invoke_results = invoke_results
+                break
+            invoke_history.extend(r.model_copy(update={"attempts": []}) for r in invoke_results)
             if not any_failed:
                 # passed — keep only this attempt's results
                 all_invoke_results = invoke_results
@@ -659,6 +718,16 @@ class StepLifecycle:
         return StepLifecycleResult(results=all_invoke_results)
 
     # ── Helpers ────────────────────────────────────────────────────
+
+    def _apply_check_source_locations(
+        self,
+        context: StepLifecycleContext,
+        checks: List[Any],
+    ) -> None:
+        source_file = context.step.source_file or context.source
+        for idx, check in enumerate(checks or []):
+            check.source_file = source_file
+            check.source_line = context.step.check_source_lines.get(idx)
 
     def _log_request_start(
         self,
@@ -721,12 +790,12 @@ class StepLifecycle:
             event_count = stream_summary.get("event_count", 0)
             first_chunk_ms = stream_summary.get("first_chunk_ms", 0)
             runner.log.info(
-                f"[RESPONSE] status={resp_obj.get('status_code')} elapsed={resp_obj.get('elapsed_ms'):.1f}ms "
+                f"[RESPONSE] status={resp_obj.get('status_code')} elapsed={(resp_obj.get('elapsed_ms') or 0):.1f}ms "
                 f"(streaming: {event_count} events, first chunk: {first_chunk_ms:.1f}ms)"
             )
         else:
             runner.log.info(
-                f"[RESPONSE] status={resp_obj.get('status_code')} elapsed={resp_obj.get('elapsed_ms'):.1f}ms"
+                f"[RESPONSE] status={resp_obj.get('status_code')} elapsed={(resp_obj.get('elapsed_ms') or 0):.1f}ms"
             )
 
         if runner.log_response_headers:

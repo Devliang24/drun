@@ -16,6 +16,8 @@ from drun.commands.check import run_check
 from drun.commands.convert import apply_convert_filters, convert_curl, convert_har, convert_postman
 from drun.commands.fix import run_fix
 from drun.commands.run import run_cases
+from drun.commands.run_outputs import build_agent_error_json_text
+from drun.commands.schema import run_schema
 from drun.commands.tags import run_tags
 from drun.commands.yaml_dump import build_cases_from_import, write_imported_cases
 from drun.extensions import require_importer
@@ -180,6 +182,8 @@ def _collect_command_help_rows(
             continue
         cleaned_right = _unescape_brackets((right or "-").strip())
         if _is_argument_param(param):
+            if getattr(param, "metavar", None):
+                cleaned_left = param.metavar if param.required else f"[{param.metavar}]"
             argument_rows.append((cleaned_left, cleaned_right))
         else:
             option_rows.append((cleaned_left, cleaned_right))
@@ -221,6 +225,40 @@ _DEPRECATED_TO_LETTER = {
 
 
 class _DrunRootGroup(typer.core.TyperGroup):
+    def main(self, args=None, **kwargs):
+        # Route parser errors (including errors before a callback) through the v1 envelope.
+        argv = list(sys.argv[1:] if args is None else args)
+        names = {"c": "check", "r": "run", "q": "quick", "schema": "schema"}
+        if not argv or argv[0] not in names or "--json" not in argv or "--help" in argv:
+            return super().main(args=args, **kwargs)
+        import io
+        from contextlib import redirect_stdout
+        standalone = kwargs.pop("standalone_mode", True)
+        output = io.StringIO()
+        try:
+            with redirect_stdout(output):
+                code = super().main(args=argv, standalone_mode=False, **kwargs) or 0
+            raw = output.getvalue().strip()
+            try:
+                payload = json.loads(raw)
+            except ValueError:
+                # A user hook can print before the final envelope.
+                start = raw.rfind('{\n  "schema_version"')
+                if start < 0:
+                    raise
+                payload = json.loads(raw[start:])
+        except Exception as exc:
+            code = 2
+            usage = isinstance(exc, click.UsageError) or type(exc).__name__ in {
+                "BadParameter", "MissingParameter", "NoSuchOption", "UsageError"}
+            payload = json.loads(build_agent_error_json_text(
+                command=names[argv[0]], error_type="argument_error" if usage else "execution_error",
+                message="Invalid command arguments" if usage else f"Execution failed ({type(exc).__name__})"))
+        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+        if standalone:
+            raise SystemExit(code)
+        return code
+
     def get_command(
         self, ctx: click.Context, cmd_name: str
     ) -> Optional[click.Command]:
@@ -318,7 +356,7 @@ def main(
 # Unified convert entrypoint (auto-detect by suffix)
 @app.command("o")
 def convert_auto(
-    infile: str = typer.Argument(..., help="待转换的源文件 (.curl/.har/.json)"),
+    infile: str = typer.Argument(..., metavar="INFILE", help="待转换的源文件 (.curl/.har/.json)"),
     outfile: Optional[str] = typer.Option(None, "-outfile", help="输出到指定文件"),
     into: Optional[str] = typer.Option(None, "-into", help="追加到已存在的 YAML 文件"),
     case_name: Optional[str] = typer.Option(
@@ -488,7 +526,7 @@ def convert_auto(
 # Helper for curl conversion
 @export_app.command("curl")
 def export_curl(
-    path: str = typer.Argument(..., help="要导出的用例/套件 YAML 文件或目录"),
+    path: str = typer.Argument(..., metavar="PATH", help="要导出的用例/套件 YAML 文件或目录"),
     case_name: Optional[str] = typer.Option(
         None, "-case-name", help="仅导出指定名称的用例"
     ),
@@ -530,7 +568,7 @@ def export_curl(
 
 @app.command("t")
 def list_tags(
-    path: str = typer.Argument("tcases", help="要扫描的文件或目录"),
+    path: str = typer.Argument("tcases", metavar="PATH", help="要扫描的文件或目录"),
 ) -> None:
     """列出所有测试用例使用的标签"""
     run_tags(path)
@@ -542,7 +580,7 @@ quick = app.command("q")(quick)
 @app.command("r")
 def r(
     path: str = typer.Argument(
-        ...,
+        ..., metavar="PATH",
         help="运行目标（文件/目录；支持 <path>:<case[,case]>）。例: tcases:登录",
     ),
     k: Optional[str] = typer.Option(
@@ -640,18 +678,77 @@ def r(
         help="dry-run 参数实例最多展示数量",
         metavar="",
     ),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="输出 agent-friendly JSON 到 stdout",
+        show_default=False,
+    ),
+    quiet: bool = typer.Option(
+        False,
+        "--quiet",
+        help="JSON/自动化模式下抑制人类摘要日志",
+        show_default=False,
+    ),
+    json_all: bool = typer.Option(
+        False,
+        "--all",
+        help="JSON 模式下输出全部 case（默认仅失败 case）",
+        show_default=False,
+    ),
+    max_response_size: Optional[int] = typer.Option(
+        None,
+        "--max-response-size",
+        help="JSON/报告响应体最大字节数，超出则截断",
+        metavar="",
+    ),
+    record: bool = typer.Option(False, "--record", help="Record step receipts locally and isolate extracts per instance"),
+    resume: Optional[str] = typer.Option(None, "--resume", help="Resume unstarted read-only instances by run_id"),
+    instance: Optional[str] = typer.Option(None, "--instance", help="Exact instance ID for --resume or --rerun"),
+    rerun: Optional[str] = typer.Option(None, "--rerun", help="Replay failed reads and their safe dependencies by run_id"),
+    workers: int = typer.Option(1, "--workers", min=1, max=32, help="Concurrent independent reads"),
+    rate: float = typer.Option(0., "--rate", min=0, help="Max requests per second, 0 disables"),
+    actor_rate: float = typer.Option(0., "--actor-rate", min=0, help="Maximum requests/second per actor"),
+    no_retry: bool = typer.Option(False, "--no-retry", help="Limit request and invoke steps to one attempt"),
+    progress: bool = typer.Option(False, "--progress", help="Write progress to stderr"),
+    summary_only: bool = typer.Option(False, "--summary-only", help="Omit case details in agent JSON"),
+    recursive: bool = typer.Option(False, "--changed-recursive", help="Include indirect callers of changed cases"),
+    changed: bool = typer.Option(
+        False,
+        "--changed",
+        help="仅运行 git changed YAML 及直接 invoke 它们的 YAML",
+        show_default=False,
+    ),
 ):
     """Run test cases or suites."""
     secrets_mode = (secrets or "plain").strip().lower()
     if secrets_mode not in {"plain", "mask"}:
-        typer.echo("[ERROR] Invalid -secrets value. Use 'plain' or 'mask'.")
+        message = "Invalid -secrets value. Use 'plain' or 'mask'."
+        if json_output:
+            typer.echo(
+                build_agent_error_json_text(
+                    command="run",
+                    error_type="argument_error",
+                    message=message,
+                )
+            )
+        else:
+            typer.echo(f"[ERROR] {message}")
         raise typer.Exit(code=2)
 
     snippet_mode = (snippet or "all").strip().lower()
     if snippet_mode not in {"off", "all", "curl", "python"}:
-        typer.echo(
-            "[ERROR] Invalid -snippet value. Use one of: off, all, curl, python."
-        )
+        message = "Invalid -snippet value. Use one of: off, all, curl, python."
+        if json_output:
+            typer.echo(
+                build_agent_error_json_text(
+                    command="run",
+                    error_type="argument_error",
+                    message=message,
+                )
+            )
+        else:
+            typer.echo(f"[ERROR] {message}")
         raise typer.Exit(code=2)
 
     resolved_reveal_secrets = secrets_mode == "plain"
@@ -684,12 +781,31 @@ def r(
         snippet_lang=resolved_snippet_lang,
         dry_run=dry_run,
         dry_run_limit=dry_run_limit,
+        json_output=json_output,
+        quiet=quiet,
+        json_all=json_all,
+        max_response_size=max_response_size,
+        changed=changed, recursive=recursive,
+        record=record, resume=resume, rerun=rerun, instance=instance, workers=workers, rate=rate,
+        progress=progress, summary_only=summary_only, actor_rate=actor_rate, no_retry=no_retry,
     )
 
 
 @app.command("c")
 def check(
-    path: str = typer.Argument(..., help="要验证的文件或目录"),
+    path: str = typer.Argument(..., metavar="PATH", help="要验证的文件或目录"),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="输出 agent-friendly JSON 到 stdout",
+        show_default=False,
+    ),
+    quiet: bool = typer.Option(
+        False,
+        "--quiet",
+        help="JSON/自动化模式下抑制人类输出",
+        show_default=False,
+    ),
 ):
     """验证 YAML 测试文件的语法和风格（不执行）
 
@@ -699,7 +815,20 @@ def check(
     - request.files 结构需符合上传规范
     - Hooks 函数名格式需符合前缀要求
     """
-    run_check(path)
+    run_check(path, json_output=json_output, quiet=quiet)
+
+
+@app.command("schema")
+def schema(
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="输出 agent JSON envelope/schema",
+        show_default=False,
+    ),
+):
+    """输出 agent-friendly JSON schema。"""
+    run_schema(json_output=json_output)
 
 
 @app.command("f")
@@ -736,7 +865,7 @@ def fix(
 @app.command("i")
 def init_project(
     name: Optional[str] = typer.Argument(
-        None, help="Project name (default: current directory)"
+        None, metavar="NAME", help="Project name (default: current directory)"
     ),
     force: bool = typer.Option(False, "-force", help="Overwrite existing files"),
     ci: bool = typer.Option(False, "-ci", help="Generate CI workflow (GitHub Actions)"),
@@ -937,7 +1066,7 @@ def init_project(
 
 @app.command("w")
 def convert_openapi(
-    spec: str = typer.Argument(..., help="OpenAPI 3.x 规范文件（.json 或 .yaml）"),
+    spec: str = typer.Argument(..., metavar="SPEC", help="OpenAPI 3.x 规范文件（.json 或 .yaml）"),
     outfile: Optional[str] = typer.Option(None, "-outfile", help="输出文件路径"),
     case_name: Optional[str] = typer.Option(None, "-case-name", help="用例名称"),
     base_url: Optional[str] = typer.Option(None, "-base-url", help="基础 URL"),
@@ -1063,6 +1192,57 @@ def serve_reports(
         )
     except KeyboardInterrupt:
         typer.echo("\n[SERVER] Stopped")
+
+
+@app.command("notify")
+def notify_report(report_file: Path, channel: str, send: bool = typer.Option(False, "--send")):
+    """Preview delivery of a saved JSON report. --send explicitly sends one channel."""
+    from drun.commands.delivery import deliver
+    from drun.models.report import RunReport
+    from drun.utils.logging import get_logger
+    from drun.utils.mask import mask_body
+    if channel not in ("email", "feishu", "dingtalk"):
+        raise typer.BadParameter("Choose email, feishu or dingtalk")
+    report = RunReport.model_validate(mask_body(json.loads(report_file.read_text())))
+    typer.echo(f"{channel}: {len(report.cases)} case instances")
+    if send:
+        results = deliver(report, notify=channel, notify_only="always", notify_attach_html=False,
+                          html_target=None, default_log=None, log=get_logger("drun.notify"))
+        if not results or any(r.status != "success" for r in results):
+            raise typer.Exit(1)
+
+
+@app.command("history")
+def history(run_id: Optional[str] = typer.Argument(None),
+            instance: Optional[str] = typer.Option(None, "--instance", help="Show all receipts for one instance with --handoff"),
+            handoff: bool = typer.Option(False, "--handoff", help="Show lineage, unresolved work and receipts"),
+            diff: Optional[str] = typer.Option(None, "--diff"),
+            older_than: Optional[int] = typer.Option(None, "--older-than", min=1),
+            delete: bool = typer.Option(False, "--delete")):
+    """List recorded runs, inspect one or compare with --diff RUN_ID."""
+    from drun.tasks.history import ROOT, inspect_run, compare_runs
+    from drun.utils.errors import LoadError
+    try:
+        if instance is not None and not handoff:
+            raise LoadError("Use --instance with history RUN_ID --handoff")
+        if handoff:
+            if not run_id or diff or older_than is not None or delete:
+                raise LoadError("Use history RUN_ID --handoff without diff or cleanup")
+            from drun.tasks.handoff import handoff as build_handoff
+            result = build_handoff(run_id, instance)
+        elif older_than is not None:
+            from drun.tasks.history import prune
+            result = prune(older_than, delete)
+        elif delete:
+            raise LoadError("Specify --older-than DAYS first")
+        elif run_id:
+            result = compare_runs(run_id, diff) if diff else inspect_run(run_id)
+        else:
+            result = [p.parent.name for p in sorted(ROOT.glob("*/manifest.json"))]
+    except LoadError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2)
+    typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

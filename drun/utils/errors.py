@@ -85,8 +85,8 @@ DIAGNOSTIC_CODE_CATALOG: tuple[DiagnosticCode, ...] = (
     ),
     DiagnosticCode(
         "DRUN-YAML-015",
-        "Invalid repeat or sleep value",
-        "`repeat` or `sleep` has an unsupported value type or range.",
+        "Invalid retry or sleep value",
+        "`retry` or `sleep` has an unsupported value type or range.",
     ),
     DiagnosticCode(
         "DRUN-YAML-999",

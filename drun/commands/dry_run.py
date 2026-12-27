@@ -10,9 +10,17 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional
 
+from drun.planning.planner import preview_variables, static_render as _safe_render
+from drun.utils.mask import mask_body
 from drun.models.case import Case
 from drun.models.step import Step
-from drun.templating.engine import TemplateEngine
+
+
+def _step_values(step, case_values, overrides, env):
+    actor = env.get("actors", {}).get(step.actor, {}) if step.actor else {}
+    base = {**case_values, **actor.get("variables", {}), **overrides}
+    return {**base, **_safe_render(step.variables, base, env), **overrides}
+
 
 
 def _json_truncate(obj: Any, max_chars: int = 200) -> str:
@@ -39,57 +47,27 @@ def _format_params(params: Dict[str, Any]) -> str:
     return ", ".join(f"{k}={v!r}" for k, v in params.items())
 
 
-def _safe_render(value: Any, variables: Dict[str, Any], envmap: Dict[str, Any] | None = None) -> Any:
-    """Static-only render: resolve config.variables / CLI vars / params / ENV.
-
-    Does NOT execute user hooks, built-in random/uuid functions, or
-    runtime-extracted variables. Unresolved tokens are left as-is.
-    Recursively renders dict/list string values.
-    """
-    import os as _os
-
-    def _render_str(s: str) -> str:
-        if "${" not in s and "$" not in s:
-            return s
-        engine = TemplateEngine()
-
-        def _env_lookup(name: str, default: Any = None) -> Any:
-            if envmap is not None and name in envmap:
-                return envmap[name]
-            return _os.environ.get(name, default)
-
-        ctx = {**variables, "ENV": _env_lookup}
-        try:
-            result = engine.render_value(s, ctx, strict=False)
-        except Exception:
-            return s
-        return str(result) if not isinstance(result, str) else result
-
-    if isinstance(value, str):
-        return _render_str(value)
-    if isinstance(value, dict):
-        return {k: _safe_render(v, variables, envmap) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_safe_render(v, variables, envmap) for v in value]
-    return value
-
-
-def _preview_step(step: Step, global_vars: Dict[str, Any], env_store: Dict[str, Any]) -> str:
+def _preview_step(step: Step, global_vars: Dict[str, Any], env_store: Dict[str, Any], reveal: bool = True) -> str:
     """Render a single step as a human-readable line."""
     indent = "    "
     lines: List[str] = []
 
     # Merge step-local variables over global
     step_vars: Dict[str, Any] = {**global_vars}
-    if step.variables:
-        step_vars.update(step.variables)
+
 
     # --- Request step ---
     if step.request is not None:
         method = (step.request.method or "GET").upper()
         path_raw = step.request.path or "/"
         path_rendered = _safe_render(path_raw, step_vars, env_store)
+        if not reveal:
+            path_rendered = mask_body(path_rendered)
 
+        if step.actor:
+            lines.append(f"{indent}actor: {step.actor}")
+        if step.poll:
+            lines.append(f"{indent}poll: {step.poll.interval} / {step.poll.timeout}")
         # Build the step header
         retry_suffix = ""
         if step.retry is not None:
@@ -100,7 +78,7 @@ def _preview_step(step: Step, global_vars: Dict[str, Any], env_store: Dict[str, 
                 parts = [f"retry={rm}"]
                 if re != "0s":
                     parts.append(f"every={re}")
-                retry_suffix = f" ({" ".join(parts)})"
+                retry_suffix = " (" + " ".join(parts) + ")"
         lines.append(f"{indent}request  {method} {path_rendered}{retry_suffix}")
 
         # Headers
@@ -108,6 +86,8 @@ def _preview_step(step: Step, global_vars: Dict[str, Any], env_store: Dict[str, 
             header_lines: List[str] = []
             for hk, hv in step.request.headers.items():
                 rendered = _safe_render(hv, step_vars, env_store)
+                if not reveal:
+                    rendered = mask_body({hk: rendered})[hk]
                 header_lines.append(f"{hk}: {rendered}")
             if header_lines:
                 lines.append(f"{indent}  headers: {', '.join(header_lines)}")
@@ -116,14 +96,15 @@ def _preview_step(step: Step, global_vars: Dict[str, Any], env_store: Dict[str, 
         body = getattr(step.request, "body", None)
         if body is not None:
             body_rendered = _safe_render(body, step_vars, env_store)
-            body_text = _json_truncate(body_rendered, max_chars=200)
+            body_text = _json_truncate(body_rendered if reveal else mask_body(body_rendered), max_chars=200)
             lines.append(f"{indent}  body: {body_text}")
 
         # Checks
         if step.checks:
             check_parts: List[str] = []
             for chk in step.checks:
-                check_parts.append(f"{chk.comparator}({chk.check}, {chk.expect!r})")
+                expect = chk.expect if reveal else mask_body({"check": chk.check, "expect": chk.expect})["expect"]
+                check_parts.append(f"{chk.comparator}({chk.check}, {expect!r})")
             lines.append(f"{indent}  checks: {', '.join(check_parts)}")
 
         # Extracts
@@ -177,17 +158,7 @@ def _collect_unresolved(
     import re as _re
 
     unresolved: set[str] = set()
-    engine = TemplateEngine()
-
-    # Build context with only static + ENV
-    import os as _os
-
-    def _env_lookup(name: str, default: Any = None) -> Any:
-        if envmap is not None and name in envmap:
-            return envmap[name]
-        return _os.environ.get(name, default)
-
-    ctx = {**variables, "ENV": _env_lookup}
+    from drun.planning.planner import static_render
 
     texts_to_check: List[str] = [path_raw]
 
@@ -207,13 +178,193 @@ def _collect_unresolved(
             continue
         tokens = _re.findall(r"\$\{([^{}]+)\}", text)
         for token in tokens:
-            # Try to render; if fails, mark as unresolved
-            try:
-                engine.render_value(f"${{{token}}}", ctx, strict=False)
-            except Exception:
-                unresolved.add(token)
+            original = "${" + token + "}"
+            if static_render(original, variables, envmap) == original:
+                unresolved.add(token.split("(")[0])
 
     return unresolved
+
+
+def _preview_step_json(
+    step: Step,
+    global_vars: Dict[str, Any],
+    env_store: Dict[str, Any],
+    *,
+    source_file: str | None,
+) -> Dict[str, Any]:
+    step_vars: Dict[str, Any] = {**global_vars}
+
+
+    payload: Dict[str, Any] = {
+        "step_id": step.id, "actor": step.actor, "depends_on": step.depends_on,
+        "name": step.name,
+        "source_file": step.source_file or source_file,
+        "source_line": step.source_line,
+    }
+
+    if step.request is not None:
+        method = (step.request.method or "GET").upper()
+        path_raw = step.request.path or "/"
+        request: Dict[str, Any] = {
+            "method": method,
+            "path": _safe_render(path_raw, step_vars, env_store),
+        }
+        if step.actor:
+            request["base_url"] = env_store.get("actors", {}).get(step.actor, {}).get("base_url")
+        for key in ("params", "data", "files", "stream_protocol", "stream_limit", "stream_timeout", "stream_deadline"):
+            value = getattr(step.request, key)
+            if value is not None:
+                request[key] = _safe_render(value, step_vars, env_store)
+        dynamic = _collect_unresolved(path_raw, step.request.headers, step.request.body, step_vars, env_store)
+        if dynamic:
+            payload["runtime_only"] = sorted(dynamic)
+        if step.poll:
+            payload["poll"] = step.poll.model_dump()
+        if step.request.headers:
+            request["headers"] = {
+                hk: _safe_render(hv, step_vars, env_store)
+                for hk, hv in step.request.headers.items()
+            }
+        body = getattr(step.request, "body", None)
+        if body is not None:
+            request["body"] = _safe_render(body, step_vars, env_store)
+        if step.retry is not None:
+            from drun.models.retry import get_retry_every, get_retry_max
+
+            request["retry"] = {
+                "max": get_retry_max(step.retry),
+                "every": get_retry_every(step.retry),
+            }
+        payload.update(
+            {
+                "type": "request",
+                "request": request,
+                "checks": [
+                    {
+                        "assertion_id": chk.id,
+                        "check": chk.check,
+                        "comparator": chk.comparator,
+                        "expect": _safe_render(chk.expect, step_vars, env_store),
+                    }
+                    for chk in step.checks
+                ],
+                "extracts": dict(step.extract or {}),
+            }
+        )
+    elif step.invoke is not None:
+        payload.update(
+            {
+                "type": "invoke",
+                "invoke": step.invoke,
+                "invoke_case_name": step.invoke_case_name,
+                "invoke_case_names": list(step.invoke_case_names or []),
+            }
+        )
+    elif step.sleep is not None:
+        payload.update(
+            {
+                "type": "sleep",
+                "sleep_ms": _safe_render(str(step.sleep), step_vars, env_store),
+            }
+        )
+    else:
+        payload["type"] = "unknown"
+
+    if step.poll:
+        payload["poll"] = step.poll.model_dump()
+    if step.skip:
+        payload["skip"] = _safe_render(step.skip, step_vars, env_store) if isinstance(step.skip, str) else step.skip
+    return payload
+
+
+def build_dry_run_agent_envelope(
+    *,
+    target: str,
+    env_label: str,
+    env_file_label: str,
+    base_url: str | None,
+    files_count: int,
+    items: list[tuple[Case, Dict[str, str]]],
+    parameterized_items: list[tuple[Case, Dict[str, str], List[Dict[str, Any]]]],
+    tag_filter: str | None,
+    case_selector: list[str] | None,
+    global_vars: Dict[str, Any],
+    env_store: Dict[str, Any],
+    dry_run_limit: int,
+    reveal_secrets: bool = True,
+) -> Dict[str, Any]:
+    case_instance_count = sum(len(ps) for _, _, ps in parameterized_items)
+    cases: List[Dict[str, Any]] = []
+
+    for case, meta, param_sets in parameterized_items:
+        source_file = meta.get("file", "unknown")
+        case_obj: Dict[str, Any] = {
+            "selection": meta.get("selection", "target"),
+            "case_id": case.config.id,
+            "name": case.config.name or "Unnamed",
+            "source_file": source_file,
+            "tags": list(case.config.tags or []),
+            "instances_total": len(param_sets),
+            "instances_shown": min(len(param_sets), dry_run_limit),
+            "instances": [],
+        }
+        for idx, param_set in enumerate(param_sets[:dry_run_limit], start=1):
+            step_vars = preview_variables(case, param_set, global_vars, env_store)
+            case_obj["instances"].append(
+                {
+                    "index": idx,
+                    "instance_id": f"{case.config.id or str(source_file) + ':' + str(case.config.name)}#{idx}",
+                    "base_url": _safe_render(case.config.base_url or base_url, step_vars, env_store),
+                    "parameters": dict(param_set),
+                    "steps": [
+                        _preview_step_json(
+                            step,
+                            _step_values(step, step_vars, global_vars, env_store),
+                            env_store,
+                            source_file=source_file,
+                        )
+                        for step in case.steps
+                    ],
+                }
+            )
+        cases.append(case_obj)
+
+    envelope = {
+        "schema_version": "drun.agent.v1",
+        "ok": True,
+        "command": "run",
+        "outcome": "passed",
+        "data": {
+            "plan": {
+                "dry_run": True,
+                "target": target,
+                "environment": env_label,
+                "env_file": env_file_label,
+                "base_url": base_url,
+                "files_count": files_count,
+                "cases_count": len(items),
+                "case_instances_count": case_instance_count,
+                "tag_filter": tag_filter,
+                "case_selector": case_selector or [],
+                "http_requests_sent": 0,
+                "hooks_executed": False,
+                "reports_written": False,
+            },
+            "cases": cases,
+        },
+        "error": None,
+    }
+
+
+    return envelope if reveal_secrets else mask_body(envelope)
+
+
+def build_dry_run_agent_json_text(**kwargs: Any) -> str:
+    return json.dumps(
+        build_dry_run_agent_envelope(**kwargs),
+        ensure_ascii=False,
+        indent=2,
+    )
 
 
 def build_dry_run_plan_text(
@@ -249,6 +400,8 @@ def build_dry_run_plan_text(
     lines.append(f"Target: {target}")
     lines.append(f"Environment: {env_label}")
     lines.append(f"Env file: {env_file_label}")
+    if not reveal_secrets:
+        base_url = mask_body(base_url)
     lines.append(f"Base URL: {base_url or '(not set / unresolved)'}")
     lines.append(f"Files: {files_count}")
     lines.append(f"Cases: {len(items)}")
@@ -267,6 +420,8 @@ def build_dry_run_plan_text(
         tags = ", ".join(case.config.tags) if case.config.tags else "(none)"
 
         lines.append(f"[CASE #{idx}]")
+        if meta.get("selection"):
+            lines.append(f"Selected: {meta['selection']}")
         lines.append(f"Name: {case_name}")
         lines.append(f"Source: {source_file}")
         lines.append(f"Tags: {tags}")
@@ -276,18 +431,16 @@ def build_dry_run_plan_text(
         display_count = min(len(param_sets), dry_run_limit)
         for i, param_set in enumerate(param_sets[:display_count]):
             lines.append(f"  Instance #{i + 1}")
-            lines.append(f"  Params: {_format_params(param_set)}")
+            lines.append(f"  Params: {_format_params(param_set if reveal_secrets else mask_body(param_set))}")
             lines.append("")
 
             # Blend param values into step variables for rendering
-            step_vars = {**global_vars, **param_set}
-            if case.config.variables:
-                step_vars.update(case.config.variables)
+            step_vars = preview_variables(case, param_set, global_vars, env_store)
 
             # Steps
             lines.append("  Steps:")
             for si, step in enumerate(case.steps, start=1):
-                step_text = _preview_step(step, step_vars, env_store)
+                step_text = _preview_step(step, _step_values(step, step_vars, global_vars, env_store), env_store, reveal_secrets)
                 lines.append(f"    {si}. {step_text.strip()}")
             lines.append("")
 

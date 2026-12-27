@@ -65,7 +65,9 @@ class RunnerProtocol(Protocol):
     reveal: bool
     log_response_headers: bool
     log_debug: bool
+    recorded: bool
     persist_env_file: str
+    max_response_size: int | None
     templater: TemplateEngineProtocol
 
     # -- rendering ----------------------------------------------------------

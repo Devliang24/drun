@@ -7,6 +7,7 @@ from pydantic.config import ConfigDict
 
 from .request import StepRequest
 from .retry import RetryConfig
+from drun.runner.polling import Poll
 from .checks import Check, normalize_checks
 
 
@@ -16,6 +17,9 @@ class StepResponseConfig(BaseModel):
 
 class Step(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
+    id: str | None = Field(default=None, min_length=1)
+    depends_on: List[str] | None = None
+    actor: str | None = Field(default=None, min_length=1)
     name: str
     variables: Dict[str, Any] = Field(default_factory=dict)
     request: Optional[StepRequest] = None
@@ -30,11 +34,18 @@ class Step(BaseModel):
     setup_hooks: List[str] = Field(default_factory=list)
     teardown_hooks: List[str] = Field(default_factory=list)
     skip: Optional[str | bool] = None
+    poll: Poll | None = None
+    share: List[str] = Field(default_factory=list)
     retry: Union[int, RetryConfig, None] = None
+    source_file: Optional[str] = Field(default=None, exclude=True)
+    source_line: Optional[int] = Field(default=None, exclude=True)
+    check_source_lines: Dict[int, int] = Field(default_factory=dict, exclude=True)
 
     @model_validator(mode="before")
     @classmethod
     def reject_legacy_validate(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "repeat" in data:
+            raise ValueError("repeat was removed. Use retry for failures or parameters for fixed runs.")
         if isinstance(data, dict) and "validate" in data:
             raise ValueError("'validate' has been renamed to 'check'.")
         return data
@@ -58,6 +69,18 @@ class Step(BaseModel):
         if not active_targets:
             raise ValueError("Step must have one of 'request', 'invoke', or 'sleep'.")
 
+        if self.share and any(any(part in key.lower() for part in ("token", "auth", "cookie", "password", "secret", "api_key")) for key in self.share):
+            raise ValueError("Cannot share credential extracts")
+        if self.actor and not self.request:
+            raise ValueError("actor applies to request only")
+        if self.poll and (not self.request or self.request.method.upper() not in ("GET", "HEAD")
+                          or self.request.stream or self.retry is not None):
+            raise ValueError("poll requires GET/HEAD, without retry or stream")
+        if self.share and (not self.actor or not set(self.share) <= self.extract.keys()):
+            raise ValueError("share requires named actor extracts")
+        ids = [check.id for check in self.checks if check.id]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Duplicate assertion id")
         has_single_case_selector = self.invoke_case_name is not None
         has_multi_case_selector = bool(self.invoke_case_names)
 

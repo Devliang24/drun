@@ -16,13 +16,13 @@
 | `DRUN-YAML-006` | 参数位置错误 | 使用 `config.parameters`，不要使用顶层 `parameters`。 |
 | `DRUN-YAML-007` | 响应 body 路径语法错误 | `check` / `extract` 中用 `$.data.id`，不要用 `body.id`。 |
 | `DRUN-YAML-008` | `request.files` 声明错误 | 修正 files 结构；multipart 普通字段放 `request.data`。 |
-| `DRUN-YAML-009` | 旧版 DSL 写法 | 将 `cases`、`loop`、`foreach` 迁移到当前 `caseflow` / `repeat` 写法。 |
+| `DRUN-YAML-009` | 旧版 DSL 写法 | 将 `cases`、`loop`、`foreach` 迁移到当前 `caseflow` / `retry` 写法。 |
 | `DRUN-YAML-010` | `caseflow` 写法错误 | `caseflow` 必须是列表，每项至少包含有效 `invoke`。 |
 | `DRUN-YAML-011` | step 执行目标错误 | 每个 step 只保留 `request`、`invoke`、`sleep` 中的一种。 |
 | `DRUN-YAML-012` | 旧字段 `validate` | 改成 `check`，不再作为兼容 alias 接受。 |
 | `DRUN-YAML-013` | hooks 声明错误 | hooks 放在支持的位置，并写成 `${func(...)}` 表达式列表。 |
 | `DRUN-YAML-014` | step 间距不符合检查规则 | 在多个 step item 之间增加空行。 |
-| `DRUN-YAML-015` | `repeat` / `sleep` 值错误 | `repeat` 用非负整数；`sleep` 用非负数值，或可解析表达式。 |
+| `DRUN-YAML-015` | `retry` / `sleep` 值错误 | `retry` 用非负整数；`sleep` 用非负数值，或可解析表达式。 |
 | `DRUN-YAML-999` | YAML 加载兜底错误 | 查看 hint 中的原始异常；后续可细分为更具体错误码。 |
 
 ### `request.url` 写错字段
@@ -181,7 +181,7 @@ Unresolved template variables: token
 修正：
 
 - 检查变量是来自 `config.variables`、上一步 `extract`、`-vars` 还是 `${ENV(...)}` 
-- 请求、`repeat`、`sleep`、`skip` 都会严格渲染；缺变量时会在请求发送前失败
+- 请求、`retry`、`sleep`、`skip` 都会严格渲染；缺变量时会在请求发送前失败
 - 如果变量其实应该来自环境文件，优先确认 `-env` / `-env-file` 是否指对
 
 ## `invoke_case_name` / `invoke_case_names` 无匹配
@@ -262,18 +262,17 @@ Step with 'sleep' cannot use 'check'.
 - 一个 step 只能有一种执行目标
 - `sleep` 只负责等待；检查、提取、导出要放到前后 request step
 
-## `repeat` 或 `sleep` 表达式类型不对
+## `retry` 或 `sleep` 表达式类型不对
 
 症状：
 
 ```text
-repeat error: Step '轮询状态' repeat must resolve to an integer
 sleep error: Step '等待异步' sleep must resolve to a number
 ```
 
 修正：
 
-- `repeat` 最终必须是整数且 `>= 0`
+- `retry` 简写必须是整数且 `>= 0`
 - `sleep` 最终必须是数值，单位毫秒
 - 如果写成 `${retry_count}`、`${wait_ms}`，确认变量不是空字符串、布尔值或对象
 

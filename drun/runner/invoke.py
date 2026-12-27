@@ -100,7 +100,7 @@ def execute_invoke_step(
             for case_name, case_obj in named_cases
             if case_name in selected_name_set
         ]
-        if not selected_cases:
+        if selected_name_set.difference(name for name, _ in selected_cases):
             requested_display = ", ".join(requested_case_names)
             available_names = [name for name, _ in named_cases]
             available_display = ", ".join(available_names) if available_names else "(none)"
@@ -201,7 +201,7 @@ def execute_invoke_step(
             for sr in invoke_result.steps:
                 if sr.extracts:
                     for k, v in sr.extracts.items():
-                        should_update = bool(v) or k not in accumulated_vars
+                        should_update = v is not None or k not in accumulated_vars
                         if should_update:
                             accumulated_vars[k] = v
 
@@ -250,4 +250,20 @@ def execute_invoke_step(
         status_label = "PASSED" if final_status == "passed" else "FAILED"
         runner.log.info(f"[STEP] Step {step_idx} Completed: {rendered_step_name} | {status_label}")
 
-    return all_step_results
+    parent_error = None
+    if final_status == "failed" and not all_step_results:
+        parent_error = "invoke failed"
+
+    return [
+        StepResult(
+            name=rendered_step_name,
+            source_file=step.source_file or (str(source) if source is not None else None),
+            source_line=step.source_line,
+            origin_step_name=step.name,
+            status=final_status,
+            duration_ms=(time.perf_counter() - t0) * 1000,
+            extracts=exported_vars,
+            error=parent_error,
+            sub_steps=all_step_results,
+        )
+    ]

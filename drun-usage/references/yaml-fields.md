@@ -27,6 +27,8 @@
 
 ## steps[]
 
+`steps[].depends_on` 是复跑依赖。使用时本用例的步骤均需有唯一 id，只能引用更早的步骤。空列表表示可独立重建，省略表示保守保留会话依赖。首次执行顺序不变。示例见 [任务交接](agent-usage.md)。
+
 每个 Step 必须且只能拥有一个 Executable Target：
 
 | 字段 | 说明 |
@@ -40,7 +42,7 @@ Step 通用字段：
 | 字段 | 说明 |
 | --- | --- |
 | `name` | Step 名称。 |
-| `repeat` | 重复执行 Step，值最终必须解析为非负整数。 |
+| `retry` | 失败时最多追加 N 次尝试。 |
 | `skip` | 跳过条件。 |
 | `setup_hooks` | Step 级 setup hooks。 |
 | `teardown_hooks` | Step 级 teardown hooks。 |
@@ -60,7 +62,10 @@ Step 通用字段：
 | `request.verify` | 当前请求 TLS 校验。 |
 | `request.allow_redirects` | 是否允许重定向。 |
 | `request.stream` | 是否按流式响应处理。 |
-| `request.stream_timeout` | 流式响应超时。 |
+| `request.stream_timeout` | 单次流式读写等待超时，单位秒。 |
+| `request.stream_deadline` | 正有限秒数，从请求开始计时，在数据块边界与结束时检查。等待中的读取可能稍晚退出。 |
+| `request.stream_limit` | 采集字节上限，默认 4 MiB。另有 10 万行、1 万事件和 JSON 结构限制。 |
+| `request.stream_protocol` | auto、chat、responses 或 generic。 |
 
 ## extract 与 check
 
@@ -113,7 +118,7 @@ steps:
 | `invoke_case_name` | 在被调用目标中选择一个 Case 名。 |
 | `invoke_case_names` | 在被调用目标中选择多个 Case 名。 |
 | `sleep` | 等待毫秒数。 |
-| `repeat` | 重复执行当前编排 Step。 |
+| `retry` | 失败时最多追加 N 次尝试。 |
 | `export` | 显式导出 invoke 产生的变量。 |
 
 ## parameters
@@ -150,4 +155,6 @@ CSV 当前不支持 `rows`、`where`、`filter` 等按行过滤 DSL。
 - Sleep Step 不能携带 `check`、`extract`、`export`、`response`、`retry`。
 - 旧 `validate` 改为 `check`。
 - 旧 `cases` 改为 `caseflow`。
-- 旧 `loop` / `foreach` 改为 `repeat`。
+- 旧 `loop` / `foreach` 改为 `retry`。
+
+旧 `repeat` 已移除。重试成功后会停止，固定重复执行请使用参数化。

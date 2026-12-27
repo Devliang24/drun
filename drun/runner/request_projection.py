@@ -41,7 +41,7 @@ def finalize_request_projection(
     _inject_token_header(runtime_request, variables)
     return RequestProjection(
         runtime_request=runtime_request,
-        report_request=_build_report_request(runtime_request),
+        report_request=_build_report_request(runtime_request if runner.reveal else mask_body(runtime_request)),
         curl=_build_curl(runner=runner, runtime_request=runtime_request, response_url=response_url),
     )
 
@@ -87,6 +87,8 @@ def _build_curl(
     response_url: str | None,
 ) -> str:
     url = response_url or runtime_request.get("path")
+    if not runner.reveal:
+        url = mask_body(url)
     headers = runtime_request.get("headers") or {}
     if not runner.reveal and isinstance(headers, dict):
         headers = mask_headers(headers)
@@ -95,7 +97,7 @@ def _build_curl(
         if runtime_request.get("body") is not None
         else runtime_request.get("data")
     )
-    if not runner.reveal and isinstance(data, (dict, list)):
+    if not runner.reveal:
         data = mask_body(data)
     curl = to_curl(
         runtime_request.get("method", "GET"),
@@ -103,6 +105,8 @@ def _build_curl(
         headers=headers if isinstance(headers, dict) else {},
         data=data,
     )
+    if not runner.reveal:
+        curl = mask_body(curl)
     if runner.log_debug:
         runner.log.debug("cURL: %s", curl)
     return curl

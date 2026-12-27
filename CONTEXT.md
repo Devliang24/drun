@@ -50,10 +50,21 @@ Dev: “这个 Case 有三个 Step：一个 Request Step、一个 Sleep Step、�
 
 Domain expert: “对。每个 Step 都经过同一个 Step Lifecycle，但只有一个 Executable Target 处于激活状态。”
 
-Dev: “所以 repeat 和 skip 属于 Step Lifecycle，而不是只属于 request 执行？”
+Dev: “所以 retry 和 skip 属于 Step Lifecycle，而不是只属于 request 执行？”
 
 Domain expert: “是的。Request、invoke、sleep 的区别在 Executable Target；它们最终都通过同一个 Step Lifecycle 产生已记录的 StepResult。”
 
 Dev: “Request Step 的 check、extract、persist、export 和 response.save_body_to 都算 Step Outcome 吗？”
 
 Domain expert: “对。Step Lifecycle 负责时机和顺序，Step Outcome 负责响应后处理并给 StepResult 提供结果字段。”
+
+## Task execution
+
+- **ExecutionPlan** 保存本次筛选后的用例、参数行、环境和覆盖值。静态预览不调用自定义 hook。执行前校验引用、角色和可静态判断的 URL。
+- **Case instance** 代表选中用例的一行参数。执行结果用 instance_id 关联运行清单。优先提供固定 config.id，缺省标识受文件路径、用例名影响。
+- **Journal** 记录实例开始、顶层步骤回执与终态。开始后未收到终态时为 unknown_outcome。resume 选择 not_started，rerun 选择 failed。两者都创建新的子运行。
+- **Replay** 按实例和步骤依赖重建只读上下文。显式 depends_on 决定前置范围，省略时保守恢复会话。执行前重新校验输入与只读约束。
+- **Handoff** 按指定运行的祖先链汇总最新实例状态，保留未处理项。执行结束、断言通过和未确认回执分开判断。
+- **Actor** 在单个实例内持有独立客户端和变量上下文。显式 share 允许传递成功提取的业务字段。
+- **Poll** 重复观察只读接口，按业务状态决定结束。retry 处理步骤失败后的再次尝试。两者互斥。
+- **Embedded transport** 由宿主核对身份、允许的请求和业务预期。引擎只负责单步观察及结构化断言。项目规则留在宿主。

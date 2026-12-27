@@ -16,7 +16,7 @@ class NotifyContext:
 
 
 class Notifier:
-    def send(self, report: RunReport, ctx: NotifyContext) -> None:  # pragma: no cover - integration
+    def send(self, report: RunReport, ctx: NotifyContext) -> bool:  # pragma: no cover - integration
         raise NotImplementedError
 
 
@@ -32,11 +32,12 @@ def resolve_report_url(ctx: NotifyContext) -> Optional[str]:
 
 
 class BestEffortNotifier(Notifier):
-    def send(self, report: RunReport, ctx: NotifyContext) -> None:  # pragma: no cover - integration
+    def send(self, report: RunReport, ctx: NotifyContext) -> bool:  # pragma: no cover - integration
         try:
             self._send(report, ctx)
+            return True
         except Exception:
-            return
+            return False
 
     def _send(self, report: RunReport, ctx: NotifyContext) -> None:
         raise NotImplementedError

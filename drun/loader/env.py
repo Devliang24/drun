@@ -30,7 +30,7 @@ def _read_yaml_vars(path: Path) -> Dict[str, str]:
         if "variables" in obj and isinstance(obj["variables"], dict):
             for k, v in obj["variables"].items():
                 out[str(k)] = v
-        for k in ("base_url", "headers"):
+        for k in ("base_url", "headers", "actors"):
             if k in obj:
                 out[k] = obj[k]
         # also merge top-level primitive values as variables
@@ -74,7 +74,7 @@ def _read_env_yaml_named(single: Path, name: str) -> Dict[str, str]:
     if "variables" in sec and isinstance(sec["variables"], dict):
         for k, v in sec["variables"].items():
             out[str(k)] = v
-    for k in ("base_url", "headers"):
+    for k in ("base_url", "headers", "actors"):
         if k in sec:
             out[k] = sec[k]
     for k, v in sec.items():

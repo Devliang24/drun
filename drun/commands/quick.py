@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import typer
 
+from drun.commands.run_outputs import build_agent_error_json_text
 from drun.commands.yaml_dump import _FlowSeq, dump_case_dict as _dump_case_dict
 
 # ── Quick command helpers ──
@@ -146,8 +147,44 @@ def _quick_truncate(text: str, max_chars: int) -> tuple[str, bool]:
     return text[:max_chars], True
 
 
+def _quick_response_size_bytes(body: Any) -> int:
+    if body is None:
+        return 0
+    if isinstance(body, bytes):
+        return len(body)
+    if isinstance(body, bytearray):
+        return len(body)
+    if isinstance(body, memoryview):
+        return len(body.tobytes())
+    if isinstance(body, str):
+        return len(body.encode("utf-8"))
+    try:
+        return len(json.dumps(body, ensure_ascii=False).encode("utf-8"))
+    except Exception:
+        return len(str(body).encode("utf-8"))
+
+
+def _quick_exit_error(
+    message: str,
+    *,
+    json_output: bool,
+    error_type: str = "argument_error",
+) -> None:
+    if json_output:
+        typer.echo(
+            build_agent_error_json_text(
+                command="quick",
+                error_type=error_type,
+                message=message,
+            )
+        )
+    else:
+        typer.echo(f"[ERROR] {message}")
+    raise typer.Exit(code=2)
+
+
 def quick(
-    url: str = typer.Argument(..., help="请求 URL（必须以 http:// 或 https:// 开头）"),
+    url: str = typer.Argument(..., metavar="URL", help="请求 URL（必须以 http:// 或 https:// 开头）"),
     method: str = typer.Option("GET", "-X", help="HTTP 方法"),
     header: List[str] = typer.Option([], "-H", help="请求头（可多次），格式: 'Key: Value'"),
     param: List[str] = typer.Option([], "-p", help="Query 参数（可多次），格式: k=v"),
@@ -172,6 +209,12 @@ def quick(
         help="敏感信息模式 plain|mask。例: -secrets mask",
         metavar="",
     ),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="输出 agent-friendly JSON 到 stdout",
+        show_default=False,
+    ),
 ) -> None:
     """快速调试：直接执行 HTTP 请求（httpie 风格），无需 YAML 和环境文件。
 
@@ -183,29 +226,33 @@ def quick(
     from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
     from drun.engine.http import HTTPClient
+    from drun.models.report import to_report_safe
     from drun.runner.checks import OPS, compare
     from drun.runner.runner import Runner
     from drun.utils.mask import mask_body, mask_headers
 
     secrets_mode = (secrets or "plain").strip().lower()
     if secrets_mode not in {"plain", "mask"}:
-        typer.echo("[ERROR] Invalid -secrets value. Use 'plain' or 'mask'.")
-        raise typer.Exit(code=2)
+        _quick_exit_error(
+            "Invalid -secrets value. Use 'plain' or 'mask'.",
+            json_output=json_output,
+        )
     resolved_reveal_secrets = secrets_mode == "plain"
 
     raw_url = (url or "").strip()
     if not (
         raw_url.lower().startswith("http://") or raw_url.lower().startswith("https://")
     ):
-        typer.echo("[ERROR] url must start with http:// or https://")
-        raise typer.Exit(code=2)
+        _quick_exit_error(
+            "url must start with http:// or https://",
+            json_output=json_output,
+        )
 
     # Parse URL + params
     try:
         u = urlsplit(raw_url)
     except Exception as e:
-        typer.echo(f"[ERROR] Invalid url: {e}")
-        raise typer.Exit(code=2)
+        _quick_exit_error(f"Invalid url: {e}", json_output=json_output)
 
     base_url = urlunsplit((u.scheme, u.netloc, u.path, "", ""))
     url_query = parse_qsl(u.query, keep_blank_values=True)
@@ -214,8 +261,7 @@ def quick(
         headers = _quick_parse_headers(header)
         extra_params = _quick_parse_params(param)
     except ValueError as e:
-        typer.echo(f"[ERROR] {e}")
-        raise typer.Exit(code=2)
+        _quick_exit_error(str(e), json_output=json_output)
 
     all_params = list(url_query) + list(extra_params)
     params_obj: Any = all_params if all_params else None
@@ -226,47 +272,55 @@ def quick(
         try:
             comp, check_target, expect = _quick_parse_check_expr(rule)
         except ValueError as e:
-            typer.echo(f"[ERROR] Invalid -check '{rule}': {e}")
-            raise typer.Exit(code=2)
+            _quick_exit_error(
+                f"Invalid -check '{rule}': {e}",
+                json_output=json_output,
+            )
 
         if comp not in OPS:
-            typer.echo(
-                f"[ERROR] Invalid -check '{rule}': unknown comparator '{comp}'"
+            _quick_exit_error(
+                f"Invalid -check '{rule}': unknown comparator '{comp}'",
+                json_output=json_output,
             )
-            raise typer.Exit(code=2)
 
         if not (
             check_target == "status_code"
             or check_target.startswith("headers.")
             or check_target.strip().startswith("$")
         ):
-            typer.echo(
-                f"[ERROR] Unsupported check target: {check_target!r} (use status_code, headers.<name>, or $expr)"
+            _quick_exit_error(
+                f"Unsupported check target: {check_target!r} (use status_code, headers.<name>, or $expr)",
+                json_output=json_output,
             )
-            raise typer.Exit(code=2)
 
         if check_target.startswith("headers.") and not check_target.split(".", 1)[1].strip():
-            typer.echo("[ERROR] Invalid check target: headers.<name> is required")
-            raise typer.Exit(code=2)
+            _quick_exit_error(
+                "Invalid check target: headers.<name> is required",
+                json_output=json_output,
+            )
 
         parsed_checks.append((comp, check_target, expect))
 
     parsed_extracts: list[tuple[str, str]] = []
     for item in extract or []:
         if "=" not in item:
-            typer.echo(f"[ERROR] Invalid -extract '{item}' (expected name=$expr)")
-            raise typer.Exit(code=2)
+            _quick_exit_error(
+                f"Invalid -extract '{item}' (expected name=$expr)",
+                json_output=json_output,
+            )
         name, expr = item.split("=", 1)
         name = name.strip()
         expr = expr.strip()
         if not name or not expr:
-            typer.echo(f"[ERROR] Invalid -extract '{item}' (expected name=$expr)")
-            raise typer.Exit(code=2)
-        if not expr.startswith("$"):
-            typer.echo(
-                f"[ERROR] Unsupported extract expr: {expr!r} (must start with '$')"
+            _quick_exit_error(
+                f"Invalid -extract '{item}' (expected name=$expr)",
+                json_output=json_output,
             )
-            raise typer.Exit(code=2)
+        if not expr.startswith("$"):
+            _quick_exit_error(
+                f"Unsupported extract expr: {expr!r} (must start with '$')",
+                json_output=json_output,
+            )
         parsed_extracts.append((name, expr))
 
     # Read request body
@@ -274,13 +328,17 @@ def quick(
     if data is not None and data.startswith("@"):
         data_file = data[1:].strip()
         if not data_file:
-            typer.echo("[ERROR] Invalid -d value: '@' must be followed by file path")
-            raise typer.Exit(code=2)
+            _quick_exit_error(
+                "Invalid -d value: '@' must be followed by file path",
+                json_output=json_output,
+            )
         try:
             body_raw = Path(data_file).read_text(encoding="utf-8")
         except Exception as e:
-            typer.echo(f"[ERROR] Failed to read body file '{data_file}': {e}")
-            raise typer.Exit(code=2)
+            _quick_exit_error(
+                f"Failed to read body file '{data_file}': {e}",
+                json_output=json_output,
+            )
     elif data is not None:
         body_raw = data
 
@@ -325,8 +383,11 @@ def quick(
     try:
         resp_obj = client.request(req)
     except Exception as e:
-        typer.echo(f"[ERROR] Request failed: {e}")
-        raise typer.Exit(code=2)
+        _quick_exit_error(
+            f"Request failed: {e}",
+            json_output=json_output,
+            error_type="request_error",
+        )
     finally:
         try:
             client.close()
@@ -340,13 +401,15 @@ def quick(
     if not resolved_reveal_secrets:
         out_headers_req = mask_headers(out_headers_req)
         out_headers_resp = mask_headers(out_headers_resp)
-        if isinstance(out_body, (dict, list)):
-            out_body = mask_body(out_body)
+        out_body = mask_body(out_body)
 
     # Print (default: status + truncated body)
     method_actual = str(resp_obj.get("method") or req.get("method") or "GET").upper()
     url_actual = str(resp_obj.get("url") or raw_url)
-    typer.echo(f"{method_actual} {url_actual}")
+    if not resolved_reveal_secrets:
+        url_actual = mask_body(url_actual)
+    if not json_output:
+        typer.echo(f"{method_actual} {url_actual}")
 
     code = int(resp_obj.get("status_code") or 0)
     phrase = ""
@@ -357,12 +420,13 @@ def quick(
     elapsed_ms = resp_obj.get("elapsed_ms")
 
     status_tail = f"{code} {phrase}".strip() if code else "<unknown>"
-    if isinstance(elapsed_ms, (int, float)):
-        typer.echo(f"Status: {status_tail} ({elapsed_ms:.1f}ms)")
-    else:
-        typer.echo(f"Status: {status_tail}")
+    if not json_output:
+        if isinstance(elapsed_ms, (int, float)):
+            typer.echo(f"Status: {status_tail} ({elapsed_ms:.1f}ms)")
+        else:
+            typer.echo(f"Status: {status_tail}")
 
-    if verbose:
+    if verbose and not json_output:
         if out_headers_req:
             typer.echo("Request headers:")
             typer.echo(_quick_format_body(out_headers_req))
@@ -381,7 +445,7 @@ def quick(
                 typer.echo("... (truncated)")
         elif data_body is not None:
             typer.echo("Request data:")
-            preview, truncated = _quick_truncate(str(data_body), max_body)
+            preview, truncated = _quick_truncate(str(data_body if resolved_reveal_secrets else mask_body(data_body)), max_body)
             typer.echo(preview)
             if truncated:
                 typer.echo("... (truncated)")
@@ -389,12 +453,13 @@ def quick(
             typer.echo("Response headers:")
             typer.echo(_quick_format_body(out_headers_resp))
 
-    typer.echo("Body:")
-    body_text = _quick_format_body(out_body)
-    preview, truncated = _quick_truncate(body_text, max_body)
-    typer.echo(preview if preview else "<empty>")
-    if truncated:
-        typer.echo("... (truncated, use -o/-output to save full body)")
+    if not json_output:
+        typer.echo("Body:")
+        body_text = _quick_format_body(out_body)
+        preview, truncated = _quick_truncate(body_text, max_body)
+        typer.echo(preview if preview else "<empty>")
+        if truncated:
+            typer.echo("... (truncated, use -o/-output to save full body)")
 
     # Save full body to file
     if output:
@@ -411,8 +476,10 @@ def quick(
                     ("" if out_body is None else str(out_body)) + "\n", encoding="utf-8"
                 )
         except Exception as e:
-            typer.echo(f"[ERROR] Failed to write output file '{output}': {e}")
-            raise typer.Exit(code=2)
+            _quick_exit_error(
+                f"Failed to write output file '{output}': {e}",
+                json_output=json_output,
+            )
 
     # Check / extract (reuse runner internals for '$' semantics)
     runner = Runner(log=None)
@@ -423,25 +490,32 @@ def quick(
         actual = runner._resolve_check(check_target, resp_obj)
         passed, err = compare(comp, actual, expect)
         if err is not None:
-            typer.echo(f"[ERROR] Check error: {err}")
-            raise typer.Exit(code=2)
+            _quick_exit_error(
+                f"Check error: {err}",
+                json_output=json_output,
+            )
 
+        if not resolved_reveal_secrets:
+            entry = mask_body({"check": check_target, "actual": actual, "expect": expect})
+            actual, expect = entry["actual"], entry["expect"]
         if passed:
-            typer.echo(f"Check: {check_target} {comp} {expect!r} -> PASS")
+            if not json_output:
+                typer.echo(f"Check: {check_target} {comp} {expect!r} -> PASS")
         else:
             any_failed = True
-            typer.echo(
-                f"Check: {check_target} {comp} {expect!r} -> FAIL (actual={actual!r})"
-            )
+            if not json_output:
+                typer.echo(
+                    f"Check: {check_target} {comp} {expect!r} -> FAIL (actual={actual!r})"
+                )
 
     extracted: dict[str, Any] = {}
     for name, expr in parsed_extracts:
         val = runner._eval_extract(expr, resp_obj)
         extracted[name] = val
 
-    if extracted:
+    if extracted and not json_output:
         typer.echo("Extracted:")
-        for k, v in extracted.items():
+        for k, v in (extracted if resolved_reveal_secrets else mask_body(extracted)).items():
             typer.echo(f"  {k} = {v!r}")
 
     # Save YAML testcase
@@ -467,11 +541,13 @@ def quick(
             if not resolved_reveal_secrets:
                 if yaml_headers is not None:
                     yaml_headers = mask_headers(yaml_headers)
-                if isinstance(yaml_body, (dict, list)):
-                    yaml_body = mask_body(yaml_body)
+                yaml_data = mask_body(yaml_data)
+                yaml_body = mask_body(yaml_body)
 
             yaml_checks: list[dict[str, _FlowSeq]] = []
             for comp, check_target, expect in parsed_checks:
+                if not resolved_reveal_secrets:
+                    expect = mask_body({"check": check_target, "expect": expect})["expect"]
                 yaml_checks.append({str(comp): _FlowSeq([check_target, expect])})
             # If user didn't provide checks, use current status_code as a sane default.
             if not yaml_checks and code:
@@ -483,10 +559,10 @@ def quick(
 
             step_req: dict[str, Any] = {
                 "method": (method or "GET").upper(),
-                "path": path_only,
+                "path": path_only if resolved_reveal_secrets else mask_body(path_only),
             }
             if params_dict is not None:
-                step_req["params"] = params_dict
+                step_req["params"] = params_dict if resolved_reveal_secrets else mask_body(params_dict)
             if yaml_headers:
                 step_req["headers"] = yaml_headers
             if yaml_body is not None:
@@ -512,14 +588,36 @@ def quick(
             }
 
             out_path.write_text(_dump_case_dict(case_obj), encoding="utf-8")
-            typer.echo(f"Saved YAML Case: {out_path}")
-            typer.echo("Next steps:")
-            typer.echo(f"  drun c {out_path}")
-            typer.echo(f"  drun r {out_path}")
-            typer.echo("Note: running the saved Case may require .env, -env, or -env-file.")
+            if not json_output:
+                typer.echo(f"Saved YAML Case: {out_path}")
+                typer.echo("Next steps:")
+                typer.echo(f"  drun c {out_path}")
+                typer.echo(f"  drun r {out_path}")
+                typer.echo("Note: running the saved Case may require .env, -env, or -env-file.")
         except Exception as e:
-            typer.echo(f"[ERROR] Failed to write YAML '{save_yaml}': {e}")
-            raise typer.Exit(code=2)
+            _quick_exit_error(
+                f"Failed to write YAML '{save_yaml}': {e}",
+                json_output=json_output,
+            )
+
+    if json_output:
+        response_payload = dict(resp_obj)
+        if not resolved_reveal_secrets:
+            for key in ("raw_bytes", "body_bytes_b64", "stream_raw_chunks"):
+                response_payload.pop(key, None)
+            response_payload = mask_body(response_payload)
+        response_payload["headers"] = out_headers_resp
+        response_payload["body"] = out_body
+        response_payload["size_bytes"] = _quick_response_size_bytes(out_body)
+        payload = {
+            "schema_version": "drun.agent.v1",
+            "ok": True,
+            "command": "quick",
+            "outcome": "failed" if any_failed else "passed",
+            "data": to_report_safe(response_payload),
+            "error": None,
+        }
+        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
 
     if any_failed:
         raise typer.Exit(code=1)

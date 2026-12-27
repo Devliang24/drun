@@ -226,7 +226,7 @@ drun r tcases/tc_download_file.yaml -env dev -secrets mask
 
 ## 轮询接口
 
-适用：异步任务状态查询。`repeat` 负责重复 Request Step，`sleep` 需要单独 Step。
+适用：异步任务状态查询。`retry` 用于请求失败后重试，`sleep` 需要单独 Step。
 
 `tcases/tc_poll_order.yaml`
 
@@ -236,12 +236,14 @@ config:
   base_url: ${ENV(BASE_URL)}
   variables:
     order_id: demo-order
-    retry_count: 3
-    wait_ms: 1000
 
 steps:
   - name: 查询订单状态
-    repeat: ${retry_count}
+    poll:
+      interval: 1s
+      timeout: 30s
+      until: [{eq: ['$.state', done]}]
+      fail_when: [{eq: ['$.state', failed]}]
     request:
       method: GET
       path: /api/orders/${order_id}
@@ -249,9 +251,6 @@ steps:
         Authorization: Bearer ${ENV(API_TOKEN)}
     check:
       - eq: [status_code, 200]
-
-  - name: 等待异步处理
-    sleep: ${wait_ms}
 ```
 
 运行：
@@ -312,10 +311,10 @@ config:
 
 caseflow:
   - name: 登录
-    invoke: test_login
+    invoke: tc_login
 
   - name: 查询资料
-    invoke: test_profile
+    invoke: tc_profile
 ```
 
 运行：

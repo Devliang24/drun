@@ -29,6 +29,25 @@ drun r tcases/tc_login.yaml -env dev -log-level DEBUG -httpx-logs -secrets mask
 drun r tcases/tc_login.yaml -env dev -response-headers -secrets mask
 ```
 
+Agent/自动化调用优先使用 JSON：
+
+```bash
+drun c tcases/tc_login.yaml --json --quiet
+drun r tcases/tc_login.yaml -env dev --json --quiet
+drun r tcases/tc_login.yaml -env dev --json --quiet --all
+drun r tcases/tc_login.yaml -env dev --json --quiet --max-response-size 4096
+drun r tcases/tc_login.yaml -env dev -dry-run --json --quiet
+drun r . -env dev --changed --json --quiet
+drun schema --json
+```
+
+- `--json` 保证 stdout 是合法 JSON envelope
+- `drun r --json` 默认只输出失败 case，`--all` 输出全部 case
+- `--max-response-size` 限制 JSON/报告中的响应体字节数，超出会标记 `truncated`
+- `--changed` 运行 git changed YAML 及直接 invoke 它们的 YAML，不做传递依赖展开
+- `-dry-run --json` 输出不发请求的结构化执行预览
+- `drun schema --json` 输出 agent envelope/schema 说明
+
 ## 预览执行计划（dry-run）
 
 ```bash
@@ -97,3 +116,20 @@ drun s -host 127.0.0.1 -port 8080 -reports-dir reports
 - 从 OpenAPI 生成骨架：`drun w`
 - 从 Case 反推可复现请求：`drun e curl`
 - 查看 HTML 报告：`drun s`
+
+## 本地任务验收
+
+```bash
+drun r tcases -dry-run --json -secrets mask
+drun r tcases --record --progress --workers 4 --rate 8 --actor-rate 2 --no-retry --json -secrets mask
+drun history "$RUN_ID"
+drun history "$RUN_ID" --handoff
+drun history "$RUN_ID" --handoff --instance 'audit#1'
+drun history "$RUN_ID" --diff "$NEXT_ID"
+drun r tcases --resume "$RUN_ID" --no-retry --json -secrets mask
+drun r tcases --rerun "$RUN_ID" --no-retry --json -secrets mask
+drun history --older-than 30
+drun notify report.json email
+```
+
+并发和自动恢复仅适合独立的只读请求。持久化日志不包含响应正文。通知重发读取 `-report` 产生的文件，预览确认后追加 `--send`。报告清理与运行历史清理范围不同。

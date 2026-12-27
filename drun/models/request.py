@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Literal
 from pydantic import BaseModel, Field
 from pydantic.config import ConfigDict
 
@@ -20,4 +20,7 @@ class StepRequest(BaseModel):
     verify: Optional[bool] = None
     allow_redirects: Optional[bool] = None
     stream: bool = False  # Enable streaming mode for SSE
+    stream_protocol: Literal["chat", "responses", "generic", "auto"] | None = None
+    stream_limit: int | None = Field(default=None, gt=0)
+    stream_deadline: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     stream_timeout: Optional[float] = None  # Streaming timeout in seconds

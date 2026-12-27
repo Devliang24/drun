@@ -1,6 +1,6 @@
 # Composition And Reuse
 
-适用于 `caseflow`、`invoke`、`invoke_case_name`、`invoke_case_names`、`repeat`、`sleep`、hooks、参数化。
+适用于 `caseflow`、`invoke`、`invoke_case_name`、`invoke_case_names`、`retry`、`sleep`、hooks、参数化。
 
 ## 登录后链路的典型拆法
 
@@ -55,14 +55,14 @@ config:
 
 caseflow:
   - name: 登录并导出变量
-    invoke: test_login
+    invoke: tc_login
 
   - name: 等待会话落库
     sleep: 500
 
   - name: 连续查询资料
-    invoke: test_profile
-    repeat: 2
+    invoke: tc_profile
+    retry: 2
 ```
 
 ```bash
@@ -78,7 +78,7 @@ drun r tsuites/ts_login_flow.yaml -env dev -persist-env .env.runtime
 ```yaml
 caseflow:
   - name: 登录后只导出 token
-    invoke: test_login
+    invoke: tc_login
     export:
       session_token: token
 ```
@@ -107,18 +107,14 @@ caseflow:
 - `invoke_case_names` 的执行顺序以源文件中的 case 顺序为准，不以你书写列表的顺序为准
 - 未命中时会报 `requested=[...] available=[...]`
 
-## `repeat` 与 `sleep`
+## `retry` 与 `sleep`
 
-`repeat` 支持整数或表达式字符串；重复执行时会自动注入：
-
-- `repeat_index`
-- `repeat_no`
-- `repeat_total`
+旧字段已移除。失败重试使用 `retry: 2`，最多尝试三次。固定次数执行使用参数化。
 
 ```yaml
 steps:
   - name: 轮询订单状态
-    repeat: ${retry_count}
+    retry: 2
     request:
       method: GET
       path: /api/orders/${order_id}
@@ -131,7 +127,7 @@ steps:
 
 实现约束：
 
-- `repeat` 解析后必须是整数，且 `>= 0`
+- `retry` 解析后必须是整数，且 `>= 0`
 - `sleep` 单位是毫秒，解析后必须是有限数字
 - `sleep` step 不能再带 `check`、`extract`、`export`、`response`、`retry`
 
@@ -232,6 +228,6 @@ config:
 ## 常见坑
 
 - 不要再写旧的 `cases:` 内联套件；现在用 `caseflow`
-- 不要写 `loop` / `foreach`，现在统一用 `repeat`
+- 不要写 `loop` / `foreach`，现在统一用 `retry`
 - 需要导出 invoke 结果时，优先用 `extract` + `export`
 - 如果用户要求“只跑 CSV 第 N 行”，当前不要生成不存在的 DSL；建议拆小 CSV 或临时复制目标行到单独文件

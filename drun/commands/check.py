@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+import json
 
 import typer
 
+from drun.commands.run_outputs import build_agent_error_json_text
 from drun.loader.collector import AmbiguousTestTargetError, InvalidTestPathError, discover
 from drun.loader.yaml_loader import collect_yaml_diagnostics, load_yaml_file
 from drun.utils.errors import Diagnostic
@@ -16,14 +18,65 @@ def _format_check_diagnostic(diag, *, indent: str = "  ") -> str:
     return "\n".join(f"{indent}{line}" if line else "" for line in diag.format().splitlines())
 
 
-def run_check(path: str) -> None:
+def _diagnostic_to_json(diag: Diagnostic) -> dict:
+    return {
+        "code": diag.code,
+        "message": diag.message,
+        "file": diag.file,
+        "line": diag.line,
+        "path": diag.path,
+        "hint": diag.hint,
+        "example": diag.example,
+        "source_line": diag.source_line,
+    }
+
+
+def _build_check_json_envelope(
+    *,
+    ok_count: int,
+    failed_count: int,
+    errors: list[dict],
+) -> dict:
+    return {
+        "schema_version": "drun.agent.v1",
+        "ok": True,
+        "command": "check",
+        "outcome": "failed" if failed_count else "passed",
+        "data": {
+            "ok": ok_count,
+            "failed": failed_count,
+            "errors": errors,
+        },
+        "error": None,
+    }
+
+
+def run_check(path: str, *, json_output: bool = False, quiet: bool = False) -> None:
     try:
         files = discover([path])
     except (InvalidTestPathError, AmbiguousTestTargetError) as exc:
-        typer.echo(str(exc))
+        if json_output:
+            typer.echo(
+                build_agent_error_json_text(
+                    command="check",
+                    error_type="target_error",
+                    message=str(exc),
+                )
+            )
+        else:
+            typer.echo(str(exc))
         raise typer.Exit(code=2)
     if not files:
-        typer.echo("No YAML test files found.")
+        if json_output:
+            typer.echo(
+                build_agent_error_json_text(
+                    command="check",
+                    error_type="target_error",
+                    message=f"No YAML test files found at: {path}",
+                )
+            )
+        else:
+            typer.echo("No YAML test files found.")
         raise typer.Exit(code=2)
 
     def _check_steps_spacing(filepath: Path) -> tuple[bool, str | None]:
@@ -65,11 +118,16 @@ def run_check(path: str) -> None:
     ok = 0
     failed = 0
     total_errors = 0
+    json_errors: list[dict] = []
     for f in files:
         diagnostics = collect_yaml_diagnostics(Path(f))
         if not diagnostics:
             try:
-                load_yaml_file(f)
+                cases, meta = load_yaml_file(f)
+                from drun.loader.parameters import expand_parameters
+                from drun.planning.planner import ExecutionPlan
+                groups = [(c, meta, expand_parameters(c.parameters, source_path=f)) for c in cases]
+                ExecutionPlan(groups, None, {}, {}).validate(preview=True)
                 spacing_ok, spacing_msg = _check_steps_spacing(Path(f))
                 if not spacing_ok:
                     diagnostics = [
@@ -109,6 +167,10 @@ def run_check(path: str) -> None:
         if diagnostics:
             failed += 1
             total_errors += len(diagnostics)
+            if json_output:
+                shown = diagnostics[:MAX_DIAGNOSTICS_PER_FILE]
+                json_errors.extend(_diagnostic_to_json(diag) for diag in shown)
+                continue
             typer.echo(f"FAIL {f}")
             shown = diagnostics[:MAX_DIAGNOSTICS_PER_FILE]
             for diag in shown:
@@ -120,7 +182,24 @@ def run_check(path: str) -> None:
             continue
 
         ok += 1
-        typer.echo(f"OK {f}")
+        if not json_output:
+            typer.echo(f"OK {f}")
+
+    if json_output:
+        typer.echo(
+            json.dumps(
+                _build_check_json_envelope(
+                    ok_count=ok,
+                    failed_count=failed,
+                    errors=json_errors,
+                ),
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        if failed:
+            raise typer.Exit(code=2)
+        return
 
     if failed:
         typer.echo(

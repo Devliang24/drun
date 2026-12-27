@@ -110,8 +110,8 @@ cases:
 
 ```yaml
 caseflow:
-  - invoke: test_login
-  - invoke: test_profile
+  - invoke: tc_login
+  - invoke: tc_profile
 ```
 
 原因：旧 `cases` 内联套件已不支持；多 Case 编排使用 `caseflow`。
@@ -134,13 +134,13 @@ steps:
 ```yaml
 steps:
   - name: 查询订单
-    repeat: 3
+    retry: 2
     request:
       method: GET
       path: /api/orders/${order_id}
 ```
 
-原因：旧 `loop` / `foreach` 已废弃；重复执行 Step 使用 `repeat`。
+原因：旧 `loop` / `foreach` 已废弃；固定重复使用参数化。
 
 ## 不要混用 request.files 和 request.body
 
@@ -264,3 +264,5 @@ headers:
 ```
 
 原因：示例和排障内容不要暴露真实 token、Cookie、密码或密钥。运行命令优先使用 `-secrets mask`，导出 curl 时优先使用 `-redact Authorization,Cookie`。
+
+旧 `repeat` 已移除。重试成功后会停止，固定重复执行请使用参数化。

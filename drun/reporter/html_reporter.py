@@ -88,7 +88,7 @@ def _build_check_table(checks: List[CheckResult]) -> str:
     rows = []
     for a in checks or []:
         cells = [
-            f"<td><code>{_escape_html(str(a.check))}</code></td>",
+            f"<td><code>{_escape_html((a.assertion_id + ' · ' if a.assertion_id else '') + str(a.check))}</code></td>",
             f"<td><code>{_escape_html(str(a.comparator))}</code></td>",
             f"<td><code>{_escape_html(_format_check_value(a.expect))}</code></td>",
             f"<td><code>{_escape_html(_format_check_value(a.actual))}</code></td>",
@@ -139,7 +139,7 @@ def _build_stream_response_panel(response_map: Dict[str, Any]) -> str:
     )
     
     # Build View 1: Merged content
-    merged_content = _extract_merged_content(stream_events)
+    merged_content = stream_summary.get("output_text") or _extract_merged_content(stream_events)
     merged_view = (
         "<div class='view-content' data-view='merged'>"
         f"<pre data-raw=\"{_escape_html(merged_content)}\"><code>{_escape_html(merged_content)}</code></pre>"
@@ -257,6 +257,10 @@ def _build_step(step: StepResult, step_idx: Optional[int] = None) -> str:
         meta_snippets.append(f"<span class='st-meta'>{_escape_html(request_meta_text)}</span>")
     if status_meta_text:
         meta_snippets.append(f"<span class='st-meta'>{_escape_html(status_meta_text)}</span>")
+    for value in (step.step_id, step.actor, step.category, response_map.get("request_id"),
+                  response_map.get("trace_id"), f"第 {step.attempt} 次" if (step.attempt or 0) > 1 else None):
+        if value:
+            meta_snippets.append(f"<span class='st-meta'>{_escape_html(str(value))}</span>")
     left_meta_html = " ".join(meta_snippets)
 
     step_prefix = f"步骤 {step_idx}: " if step_idx is not None else "步骤: "
@@ -343,6 +347,16 @@ def _build_step(step: StepResult, step_idx: Optional[int] = None) -> str:
         + "</div>"
     )
 
+    timeline = [dict(attempt=r.attempt, status=r.status, duration_ms=r.duration_ms,
+                     http=r.response.get("status_code")) for r in step.attempts]
+    for label, rows in (("尝试记录", timeline), ("轮询记录", response_map.get("polls")),
+                        ("流式指标", response_map.get("stream_summary"))):
+        if rows:
+            panels.append(f"<details><summary>{label}</summary><pre>{_escape_html(_json(rows))}</pre></details>")
+    if step.sub_steps:
+        children = "".join(_build_step(child) for child in step.sub_steps)
+        panels.append(f"<details><summary>子步骤 · {len(step.sub_steps)}</summary>{children}</details>")
+
     # cURL section
     if curl:
         panels.append(
@@ -378,6 +392,8 @@ def _build_case(case: CaseInstanceResult, case_idx: Optional[int] = None) -> str
 
     meta_html = f" <span class='case-meta st-meta'>{_escape_html(case_meta)}</span>" if case_meta else ""
 
+    if case.instance_id:
+        meta_html += f" <span class='case-meta st-meta'>{_escape_html(case.instance_id)}</span>"
     case_prefix = f"用例 {case_idx}: " if case_idx is not None else "用例: "
     head = (
         "<div class='head'>"
@@ -401,11 +417,11 @@ def _merge_parameterized_cases(cases: List[CaseInstanceResult]) -> List[CaseInst
     """合并同名参数化用例为单个用例，步骤合并显示"""
     merged: Dict[tuple, CaseInstanceResult] = {}
     for case in cases:
-        key = (case.name, getattr(case, 'source', None))
+        key = (case.instance_id, case.name, getattr(case, 'source', None))
         if key not in merged:
             # 创建新的合并用例
             merged[key] = CaseInstanceResult(
-                name=case.name,
+                name=case.name, instance_id=case.instance_id, case_id=case.case_id,
                 parameters={},
                 steps=list(case.steps or []),
                 status=case.status,
@@ -764,6 +780,7 @@ def write_html(report: RunReport, outfile: str | Path, environment: Optional[str
       var html = highlightJSONSimple(raw);
       code.innerHTML = html;
     });
+    forEachNode(document.querySelectorAll(".step"), function(step){ step.classList.add("collapsed"); });
     window.applyFilters();
   });
 })();</script>
@@ -773,6 +790,8 @@ def write_html(report: RunReport, outfile: str | Path, environment: Optional[str
     # Embed __REPORT_DATA__ for scanner.py to extract metadata
     report_data = {
         "summary": {
+            "planned": s.get("planned", s.get("total", 0)),
+            "not_started": s.get("not_started", 0),
             "total": s.get('total', 0),
             "passed": s.get('passed', 0),
             "failed": s.get('failed', 0),
@@ -786,7 +805,7 @@ def write_html(report: RunReport, outfile: str | Path, environment: Optional[str
             "environment": env_name,
         }
     }
-    report_data_json = json.dumps(report_data, ensure_ascii=False)
+    report_data_json = json.dumps(report_data, ensure_ascii=False).replace("<", "\\u003c")
     head_parts.append(f"<script>window.__REPORT_DATA__ = {report_data_json};</script>\n")
     
     # style tag already closed in the header string above
@@ -798,6 +817,8 @@ def write_html(report: RunReport, outfile: str | Path, environment: Optional[str
     failed = str(s.get('failed', 0))
     skipped = str(s.get('skipped', 0))
     duration = f"{float(s.get('duration_ms', 0.0)):.1f}"
+    if "planned" in s:
+        head_parts.append(f"<div class='meta'>计划 {int(s['planned'])} · 已执行 {int(s['total'])} · 未启动 {int(s['not_started'])} · 重试恢复 {int(s.get('recovered', 0))}</div>")
     head_parts.append("    <div class='summary'>\n")
     head_parts.append("      <div class='badge total'><span class='badge-label'>用例总数</span><span class='badge-value'>" + total + "</span></div>\n")
     head_parts.append("      <div class='badge passed'><span class='badge-label'>通过</span><span class='badge-value'>" + passed + "</span></div>\n")

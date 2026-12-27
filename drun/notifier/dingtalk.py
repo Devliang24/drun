@@ -53,7 +53,11 @@ class DingTalkNotifier(BestEffortNotifier):
         
         headers = {"Content-Type": "application/json"}
         with httpx.Client(timeout=self.timeout) as client:
-            _ = client.post(url, json=payload, headers=headers)
+            response = client.post(url, json=payload, headers=headers)
+            response.raise_for_status()
+            data = response.json()
+            if data.get("errcode", data.get("code", 0)) != 0:
+                raise RuntimeError("Notification rejected")
 
     def _send(self, report: RunReport, ctx: NotifyContext) -> None:
         if not self.webhook:

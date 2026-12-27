@@ -5,6 +5,8 @@ from pydantic import BaseModel, Field
 
 
 class Config(BaseModel):
+    id: str | None = Field(default=None, min_length=1)
+    metadata: Dict[str, Any] = Field(default_factory=dict)
     name: Optional[str] = None
     base_url: Optional[str] = None
     variables: Dict[str, Any] = Field(default_factory=dict)

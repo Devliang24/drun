@@ -19,6 +19,7 @@ class StepOutcomeContext(ExecutionContext):
     resp_obj: Dict[str, Any]
     variables: Dict[str, Any]
     attempt: int = 1
+    attempt_total: int = 1
 
 
 @dataclass
@@ -42,31 +43,15 @@ def process_step_outcome(*, runner: RunnerProtocol, context: StepOutcomeContext)
         variables=context.variables,
         context=context,
     )
-    _persist_extracts(runner=runner, extracts=extracts, context=context)
-
-    if step.export:
-        _export_step_data(
-            runner=runner,
-            step=step,
-            resp_obj=resp_obj,
-            variables=context.variables,
-            context=context,
-        )
-
     variables = runner._build_retry_variables(
         context.ctx.get_merged(context.global_vars),
         context.attempt,
-        1,
+        context.attempt_total,
     )
 
-    save_error = _save_response_body_if_needed(
-        runner=runner,
-        step=step,
-        resp_obj=resp_obj,
-        variables=variables,
-        context=context,
-    )
-
+    # Keep a failed retry's observations out of the next outgoing request.
+    if extracts:
+        variables.update(extracts)
     checks, step_failed = evaluate_checks(
         runner=runner,
         check_rules=step.checks,
@@ -75,8 +60,27 @@ def process_step_outcome(*, runner: RunnerProtocol, context: StepOutcomeContext)
         envmap=context.envmap,
         resp_obj=resp_obj,
     )
-    if save_error:
+    if resp_obj.get("stream_summary", {}).get("error") or resp_obj.get("poll_error"):
         step_failed = True
+    auth_failed = bool(step.actor and resp_obj.get("status_code") in (401, 403) and not any(
+        c.check == "status_code" and c.comparator == "eq" and c.passed for c in checks
+    ))
+    step_failed = step_failed or auth_failed
+    save_error = None
+    if not auth_failed and (not step_failed or (context.attempt == context.attempt_total and not step.poll)):
+        for key, value in extracts.items():
+            context.ctx.set_base(key, value)
+        _persist_extracts(runner=runner, extracts=extracts, context=context)
+        try:
+            if step.export:
+                _export_step_data(runner=runner, step=step, resp_obj=resp_obj,
+                                  variables=variables, context=context)
+            save_error = _save_response_body_if_needed(
+                runner=runner, step=step, resp_obj=resp_obj, variables=variables, context=context)
+        except Exception as exc:
+            save_error = f"Export failed: {exc}"
+            resp_obj["save_error"] = save_error
+        step_failed = step_failed or bool(save_error)
 
     response_capture = capture_step_response(runner=runner, resp_obj=resp_obj)
     return StepOutcome(
@@ -85,7 +89,7 @@ def process_step_outcome(*, runner: RunnerProtocol, context: StepOutcomeContext)
         report_response=response_capture.report_response,
         variables=variables,
         step_failed=step_failed,
-        error=save_error,
+        error="actor_authentication_failed" if auth_failed else save_error,
     )
 
 
@@ -115,7 +119,6 @@ def _extract_response_values(
         else:
             val = runner._eval_extract(expr, resp_obj)
         extracts[var] = val
-        context.ctx.set_base(var, val)
         if runner.log:
             runner.log.info(f"[EXTRACT] {var} = {val!r} from {expr}")
     return extracts
@@ -127,6 +130,8 @@ def _persist_extracts(
     extracts: Dict[str, Any],
     context: StepOutcomeContext,
 ) -> None:
+    if context.step.actor:
+        return
     if not extracts:
         return
 
@@ -137,6 +142,9 @@ def _persist_extracts(
             env_key = to_env_var_name(var_name)
             context.envmap[env_key] = value
             context.envmap[var_name] = value
+
+    if getattr(runner, "recorded", False) is True:
+        return
 
     from drun.utils.env_writer import write_env_variable, write_yaml_variable
 

@@ -27,19 +27,28 @@ class Runner:
         self,
         *,
         log,
+        client_factory=None,
+        actors=None,
         failfast: bool = False,
         log_debug: bool = False,
         reveal_secrets: bool = True,
         log_response_headers: bool = True,
         persist_env_file: str = ".env",
+        max_response_size: int | None = None,
     ) -> None:
+        self.client_factory = client_factory
+        self.actors = actors or {}
         self.log = log
         self.failfast = failfast
         self.log_debug = log_debug
         self.reveal = reveal_secrets
         self.log_response_headers = log_response_headers
         self.persist_env_file = persist_env_file
+        self.max_response_size = max_response_size
         self.templater = TemplateEngine()
+        self.on_steps = None
+        self.recorded = False
+        self.replaying = False
 
     def _render(
         self,
@@ -88,6 +97,8 @@ class Runner:
                         self.log.warning(f"[WARN] Unresolved variable in '{key}': {val_str}")
 
     def _build_client(self, case: Case) -> HTTPClient:
+        if self.client_factory:
+            return self.client_factory(case)
         cfg = case.config
         # For caseflow (invoke-only cases), base_url may be None
         # Use a placeholder URL since the client won't be used for invoke steps
@@ -209,6 +220,11 @@ class Runner:
         # $-style check support
         if isinstance(check, str) and check.strip().startswith("$"):
             return self._eval_extract(check, resp)
+        if check.startswith("stream."):
+            value = resp.get("stream_summary")
+            for key in check.split(".")[1:]:
+                value = value.get(key) if isinstance(value, dict) else None
+            return value
         if check == "status_code":
             return resp.get("status_code")
         if check == "content_type":
@@ -572,11 +588,9 @@ class Runner:
         envmap: Dict[str, Any] | None,
     ) -> tuple[VarContext, HTTPClient]:
         """Build merged variable context and HTTP client for a case run."""
-        base_vars_raw: Dict[str, Any] = {**(case.config.variables or {}), **(params or {})}
-        rendered_base = {**global_vars}
-        for key, value in base_vars_raw.items():
-            if key not in global_vars:
-                rendered_base[key] = self._render(value, rendered_base, funcs, envmap)
+        from drun.planning.planner import bind
+        rendered_base = bind(case, params, global_vars,
+                             lambda value, ctx: self._render(value, ctx, funcs, envmap))
         ctx = VarContext(rendered_base)
         client = self._build_client(case)
         return ctx, client
@@ -688,6 +702,13 @@ class Runner:
         return results
 
     def run_case(self, case: Case, global_vars: Dict[str, Any], params: Dict[str, Any], *, funcs: Dict[str, Any] | None = None, envmap: Dict[str, Any] | None = None, source: str | None = None) -> CaseInstanceResult:
+        if self.replaying:
+            # Recheck the actual invoked object, even if its file changed after planning.
+            from drun.tasks.replay import policies
+            from drun.utils.errors import LoadError
+            replay_policy = policies(case, source or ".")
+            if any(item["blocked"] for item in replay_policy.values()):
+                raise LoadError("Unsafe step encountered during replay")
         name = case.config.name or "Unnamed Case"
         t0 = time.perf_counter()
         steps_results: List[StepResult] = []
@@ -696,13 +717,38 @@ class Runner:
 
         ctx, client = self._prepare_context(case, global_vars, params, funcs, envmap)
         step_lifecycle = StepLifecycle(self)
+        from drun.engine.session import ActorClient
+        sessions = {}
+        root_ctx, root_client, root_env = ctx, client, envmap
+        shared = {}
+        rendered_initial = root_ctx.get_merged() if self.actors else {}
+        initial_env = dict(envmap or {}) if self.actors else {}
 
         try:
             steps_results.extend(self._execute_setup_hooks(case, ctx, global_vars, funcs, envmap, name))
 
+            completed_steps = set()
             for step_idx, step in enumerate(case.steps, 1):
+                if self.replaying and set(replay_policy[step.id or f"S{step_idx}"]["needs"] or ()) - completed_steps:
+                    steps_results.append(StepResult(
+                        step_id=step.id, name=step.name, status="failed", category="dependency_error",
+                        error="Replay prerequisite did not pass", duration_ms=0,
+                    ))
+                    status = "failed"
+                    break
+                ctx, client, envmap = root_ctx, root_client, root_env
+                if step.actor and not self.client_factory:
+                    actor = self.actors[step.actor]
+                    if step.actor not in sessions:
+                        values = {**rendered_initial, **actor.variables}
+                        sessions[step.actor] = (VarContext(values), ActorClient(
+                            base_url=actor.base_url, headers=actor.headers, timeout=case.config.timeout),
+                            {k: v for k, v in initial_env.items() if k != "actors"})
+                    ctx, client, envmap = sessions[step.actor]
+                    for key, value in shared.items():
+                        ctx.set_base(key, value)
                 base_variables = ctx.get_merged(global_vars)
-                rendered_locals = self._render(step.variables, base_variables, funcs, envmap)
+                rendered_locals = self._render(step.variables, base_variables, funcs, envmap) if step.variables else {}
                 ctx.push(rendered_locals if isinstance(rendered_locals, dict) else (step.variables or {}))
                 variables = ctx.get_merged(global_vars)
 
@@ -723,12 +769,26 @@ class Runner:
                         )
                     )
                     lifecycle_results = lifecycle_result.results
+                    for result in lifecycle_results:
+                        result.step_id = step.id or f"S{step_idx}"
+                        result.actor = step.actor
+                        if result.status == "passed":
+                            for key in step.share:
+                                shared[key] = result.extracts[key]
+                                root_ctx.set_base(key, shared[key])
+                        if result.status == "failed" and not result.category:
+                            result.category = ("artifact_error" if result.response.get("save_error")
+                                               else "assertion_failed" if result.checks else "execution_error")
+                    if lifecycle_results and all(r.status == "passed" for r in lifecycle_results):
+                        completed_steps.add(step.id or f"S{step_idx}")
                     steps_results.extend(lifecycle_results)
+                    if self.on_steps is not None:
+                        self.on_steps(case, lifecycle_results)
                     if lifecycle_result.last_response is not None:
                         last_resp_obj = lifecycle_result.last_response
                     if any(result.status == "failed" for result in lifecycle_results):
                         status = "failed"
-                        if self.failfast:
+                        if self.failfast or any(r.category == "authentication_error" for r in lifecycle_results):
                             ctx.pop()
                             break
                     ctx.pop()
@@ -738,16 +798,18 @@ class Runner:
 
         finally:
             steps_results.extend(
-                self._execute_teardown_hooks(case, ctx, global_vars, funcs, envmap, last_resp_obj, name)
+                self._execute_teardown_hooks(case, root_ctx, global_vars, funcs, root_env, last_resp_obj, name)
             )
-            client.close()
+            root_client.close()
+            for _, other, _ in sessions.values():
+                other.close()
 
         total_ms = (time.perf_counter() - t0) * 1000.0
 
         if any(sr.status == "failed" for sr in steps_results):
             status = "failed"
 
-        return CaseInstanceResult(name=name, parameters=params or {}, steps=steps_results, status=status, duration_ms=total_ms, source=source)
+        return CaseInstanceResult(case_id=case.config.id, name=name, parameters=params or {}, steps=steps_results, status=status, duration_ms=total_ms, source=source)
 
     def build_report(self, results: List[CaseInstanceResult]) -> RunReport:
         total = len(results)

@@ -35,7 +35,11 @@ class FeishuNotifier(BestEffortNotifier):
             ts = str(int(time.time()))
             payload.update({"timestamp": ts, "sign": self._sign(ts)})
         with httpx.Client(timeout=self.timeout) as client:
-            _ = client.post(url, json=payload, headers=headers)
+            response = client.post(url, json=payload, headers=headers)
+            response.raise_for_status()
+            data = response.json()
+            if data.get("errcode", data.get("code", 0)) != 0:
+                raise RuntimeError("Notification rejected")
 
     def _card_payload(self, report: RunReport, ctx: NotifyContext) -> dict:
         # Build interactive card with summary and links

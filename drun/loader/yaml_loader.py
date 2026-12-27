@@ -8,6 +8,15 @@ from typing import Any, Dict, List, Tuple
 import yaml
 from pydantic import ValidationError
 
+from drun.loader.source_map import (
+    find_request_subfield_location,
+    find_step_check_item_location,
+    find_step_child_location,
+    find_step_field_location,
+    find_step_item_location,
+    find_top_level_key_location,
+    source_line,
+)
 from drun.models.case import Case, Suite
 from drun.models.config import Config
 from drun.models.step import Step
@@ -65,12 +74,7 @@ EXAMPLE_HOOK = """setup_hooks:
 
 
 def _source_line(raw_text: str | None, line: int | None) -> str | None:
-    if raw_text is None or line is None or line < 1:
-        return None
-    lines = raw_text.splitlines()
-    if line > len(lines):
-        return None
-    return lines[line - 1].rstrip()
+    return source_line(raw_text, line)
 
 
 def _diagnostic(
@@ -101,13 +105,7 @@ def _raise_diagnostic(diagnostic: Diagnostic) -> None:
 
 
 def _find_top_level_key_location(raw_text: str | None, key: str) -> int | None:
-    if not raw_text:
-        return None
-    pattern = re.compile(rf"^{re.escape(key)}\s*:")
-    for idx, line in enumerate(raw_text.splitlines(), start=1):
-        if pattern.match(line):
-            return idx
-    return None
+    return find_top_level_key_location(raw_text, key)
 
 
 def _is_suite(doc: Dict[str, Any]) -> bool:
@@ -214,7 +212,7 @@ def _normalize_case_dict(d: Dict[str, Any], path: Path | None = None, raw_text: 
         new_steps: List[Dict[str, Any]] = []
         for idx, s in enumerate(dd["steps"]):
             ss = dict(s)
-            for legacy_field in ("loop", "foreach"):
+            for legacy_field in ("loop", "foreach", "repeat", "retry_backoff"):
                 if legacy_field in ss:
                     step_label = str(ss.get("name") or f"steps[{idx + 1}]")
                     raise LoadError(
@@ -368,6 +366,7 @@ def _build_cases_from_obj(obj: Any, path: Path, processed_raw: str) -> Tuple[Lis
         # 解析 config（只取 name 和 tags，不支持 base_url/parameters）
         raw_cfg = obj.get("config") or {}
         suite_cfg = Config(
+            id=raw_cfg.get("id"), metadata=raw_cfg.get("metadata", {}),
             name=raw_cfg.get("name", "Unnamed Caseflow"),
             tags=raw_cfg.get("tags", []),
         )
@@ -382,7 +381,7 @@ def _build_cases_from_obj(obj: Any, path: Path, processed_raw: str) -> Tuple[Lis
             if not isinstance(item, dict):
                 raise LoadError(f"Invalid caseflow item at index {idx}: expected dict")
 
-            for legacy_field in ("loop", "foreach"):
+            for legacy_field in ("loop", "foreach", "repeat", "retry_backoff"):
                 if legacy_field in item:
                     raise LoadError(
                         f"Invalid caseflow item at index {idx}: field '{legacy_field}' is deprecated. "
@@ -393,6 +392,7 @@ def _build_cases_from_obj(obj: Any, path: Path, processed_raw: str) -> Tuple[Lis
                 raise LoadError(f"Caseflow item at index {idx}: missing 'invoke'")
             
             step_dict = {
+                "id": item.get("id"), "retry": item.get("retry"),
                 "name": item.get("name", f"Step {idx + 1}"),
                 "invoke": invoke_path,
                 "variables": item.get("variables", {}),
@@ -406,6 +406,7 @@ def _build_cases_from_obj(obj: Any, path: Path, processed_raw: str) -> Tuple[Lis
             config=suite_cfg,
             steps=steps,
         )
+        _apply_source_locations(virtual_case, path, processed_raw)
         cases.append(virtual_case)
 
     elif _is_suite(obj):
@@ -421,6 +422,7 @@ def _build_cases_from_obj(obj: Any, path: Path, processed_raw: str) -> Tuple[Lis
                 diagnostic=_diagnostic_from_case_validation_error(exc, obj, path, processed_raw)
             ) from exc
         cases.append(case)
+        _apply_source_locations(case, path, processed_raw)
 
     meta = {"file": str(path)}
     return cases, meta
@@ -538,7 +540,7 @@ def _collect_common_diagnostics(obj: Any, path: Path, raw_text: str) -> List[Dia
                 )
                 continue
 
-            for legacy_field in ("loop", "foreach"):
+            for legacy_field in ("loop", "foreach", "repeat", "retry_backoff"):
                 if legacy_field in item:
                     loc = _find_caseflow_item_location(raw_text, idx, legacy_field)
                     add(
@@ -548,7 +550,7 @@ def _collect_common_diagnostics(obj: Any, path: Path, raw_text: str) -> List[Dia
                             file=path,
                             line=loc[0] if loc else None,
                             yaml_path=f"caseflow[{idx}].{legacy_field}",
-                            hint="Please use 'retry'.",
+                            hint="Use retry for failures or config.parameters for fixed runs.",
                             example=EXAMPLE_RETRY,
                             raw_text=raw_text,
                         )
@@ -671,7 +673,7 @@ def _collect_step_diagnostics(
 
     step_label = str(step.get("name") or f"steps[{idx + 1}]")
 
-    for legacy_field in ("loop", "foreach"):
+    for legacy_field in ("loop", "foreach", "repeat", "retry_backoff"):
         if legacy_field in step:
             loc = _find_step_child_location(raw_text, idx, legacy_field)
             add(
@@ -681,7 +683,7 @@ def _collect_step_diagnostics(
                     file=path,
                     line=loc[0] if loc else None,
                     yaml_path=f"steps[{idx}].{legacy_field}",
-                    hint="please migrate to 'retry'.",
+                    hint="Use retry for failures or config.parameters for fixed runs.",
                     example=EXAMPLE_RETRY,
                     raw_text=raw_text,
                 )
@@ -1051,7 +1053,7 @@ def _diagnostic_from_case_validation_error(
                     example=EXAMPLE_REQUEST_PATH,
                     raw_text=raw_text,
                 )
-            if "sleep" in msg or "repeat" in msg:
+            if "sleep" in msg or "retry" in msg:
                 return _diagnostic(
                     "DRUN-YAML-015",
                     msg.replace("Value error, ", ""),
@@ -1147,137 +1149,37 @@ def _format_case_validation_error(exc: ValidationError, obj: Dict[str, Any], pat
 
 
 def _find_step_field_location(raw_text: str, step_index: int, field: str) -> tuple[int, int, int, str] | None:
-    """Locate the line/indentation for a field inside a step for better diagnostics."""
-
-    lines = raw_text.splitlines()
-    step_pattern = re.compile(r"^\s*-\s+name\s*:")
-    current_step = -1
-    step_indent = None
-    step_start = None
-
-    for idx, line in enumerate(lines):
-        if step_pattern.match(line):
-            current_step += 1
-            if current_step == step_index:
-                step_indent = len(line) - len(line.lstrip(" "))
-                step_start = idx
-                break
-
-    if step_start is None or step_indent is None:
-        return None
-
-    expected_indent = step_indent + 2
-    field_prefix = f"{field}:"
-
-    for idx in range(step_start + 1, len(lines)):
-        line = lines[idx]
-        stripped = line.lstrip()
-        indent = len(line) - len(stripped)
-        if step_pattern.match(line) and indent <= step_indent:
-            break
-        if not stripped:
-            continue
-        if stripped.startswith(field_prefix):
-            if indent > expected_indent:
-                return idx + 1, indent, expected_indent, line.rstrip()
-            return None
-
-    return None
+    return find_step_field_location(raw_text, step_index, field)
 
 
 def _find_request_subfield_location(raw_text: str, step_index: int, subfield: str) -> tuple[int, str] | None:
-    """Best-effort locate the line where a given request subfield (e.g., 'json') appears.
-
-    We detect the step by matching '- name:' lines, then find the 'request:' block
-    and finally the target subfield under it.
-    Returns (line_no_1_based, line_text) or None if not found.
-    """
-    lines = raw_text.splitlines()
-    step_pattern = re.compile(r"^\s*-\s+name\s*:")
-    current_step = -1
-    step_indent = None
-    step_start = None
-
-    for idx, line in enumerate(lines):
-        if step_pattern.match(line):
-            current_step += 1
-            if current_step == step_index:
-                step_indent = len(line) - len(line.lstrip(" "))
-                step_start = idx
-                break
-
-    if step_start is None or step_indent is None:
-        return None
-
-    expected_step_child_indent = step_indent + 2
-    request_indent = None
-    # Find 'request:' within this step
-    for idx in range(step_start + 1, len(lines)):
-        line = lines[idx]
-        stripped = line.lstrip()
-        indent = len(line) - len(stripped)
-        if step_pattern.match(line) and indent <= step_indent:
-            # next step begins
-            break
-        if not stripped:
-            continue
-        if stripped.startswith("request:") and indent == expected_step_child_indent:
-            request_indent = indent
-            request_start = idx
-            break
-
-    if request_indent is None:
-        return None
-
-    # Now search within request block for the subfield
-    expected_sub_indent = request_indent + 2
-    sub_prefix = f"{subfield}:"
-    for idx in range(request_start + 1, len(lines)):
-        line = lines[idx]
-        stripped = line.lstrip()
-        indent = len(line) - len(stripped)
-        if not stripped:
-            continue
-        # out of request block when indentation returns to step-level child
-        if indent <= request_indent and not stripped.startswith("#"):
-            break
-        if stripped.startswith(sub_prefix) and indent == expected_sub_indent:
-            return idx + 1, line.rstrip()
-
-    return None
+    return find_request_subfield_location(raw_text, step_index, subfield)
 
 
 def _find_step_child_location(raw_text: str, step_index: int, field: str) -> tuple[int, str] | None:
-    lines = raw_text.splitlines()
-    step_pattern = re.compile(r"^\s*-\s+name\s*:")
-    current_step = -1
-    step_indent = None
-    step_start = None
+    return find_step_child_location(raw_text, step_index, field)
 
-    for idx, line in enumerate(lines):
-        if step_pattern.match(line):
-            current_step += 1
-            if current_step == step_index:
-                step_indent = len(line) - len(line.lstrip(" "))
-                step_start = idx
-                break
 
-    if step_start is None or step_indent is None:
-        return None
+def _find_step_item_location(raw_text: str, step_index: int) -> tuple[int, str] | None:
+    return find_step_item_location(raw_text, step_index)
 
-    expected_indent = step_indent + 2
-    field_prefix = f"{field}:"
-    for idx in range(step_start + 1, len(lines)):
-        line = lines[idx]
-        stripped = line.lstrip()
-        indent = len(line) - len(stripped)
-        if step_pattern.match(line) and indent <= step_indent:
-            break
-        if not stripped:
-            continue
-        if stripped.startswith(field_prefix) and indent == expected_indent:
-            return idx + 1, line.rstrip()
-    return None
+
+def _find_step_check_item_location(raw_text: str, step_index: int, check_index: int) -> tuple[int, str] | None:
+    return find_step_check_item_location(raw_text, step_index, check_index)
+
+
+def _apply_source_locations(case: Case, path: Path, raw_text: str) -> None:
+    for step_index, step in enumerate(case.steps or []):
+        step.source_file = str(path)
+        step_loc = _find_step_item_location(raw_text, step_index)
+        if step_loc is not None:
+            step.source_line = step_loc[0]
+        check_lines: Dict[int, int] = {}
+        for check_index, _check in enumerate(step.checks or []):
+            check_loc = _find_step_check_item_location(raw_text, step_index, check_index)
+            if check_loc is not None:
+                check_lines[check_index] = check_loc[0]
+        step.check_source_lines = check_lines
 
 
 def _find_caseflow_item_location(raw_text: str, item_index: int, field: str | None = None) -> tuple[int, str] | None:
