@@ -45,4 +45,4 @@ drun r examples -env-file examples/demo.env -dry-run --json -secrets mask
 
 ## 可选接口资产与契约校验
 
-安装 `drun[contracts]` 后，在项目根使用 `drun api import contracts/order.json --namespace shop` 预览本地文档，核对后追加 `--apply`。使用 `drun api list` 和 `drun api scaffold shop.getOrder` 查看资产、生成骨架。原生请求和 `drun w` 继续可用。使用 `drun api impact --base-ref HEAD` 分析变化，使用 `drun coverage design tcases` 检查关联范围。详见[契约、变更与覆盖率指南](drun-usage/references/contracts.md)。
+安装 `drun[contracts]` 后，在项目根使用 `drun api import contracts/order.json --namespace shop` 预览本地文档，核对后追加 `--apply`。使用 `drun api list` 和 `drun api scaffold shop.getOrder` 查看资产、生成骨架。原生请求和 `drun w` 继续可用。使用 `drun api impact --base-ref HEAD` 分析变化，使用 `drun coverage design --path tcases` 检查关联范围。详见[契约、变更与覆盖率指南](drun-usage/references/contracts.md)。

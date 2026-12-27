@@ -106,7 +106,7 @@ drun r tcases --impacted --base-ref HEAD -dry-run --json -secrets mask
 ## 4. 证据与门禁
 
 ```bash
-drun coverage design tcases --json
+drun coverage design --path tcases --json
 drun coverage report --run RUN_ID --json
 drun coverage report --since 7d --json
 drun coverage gaps --run RUN_ID --json
