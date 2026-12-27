@@ -9,10 +9,13 @@ on:
       - 'v*.*.*'  # Trigger on version tags like v0.3.0, v1.0.0, etc.
 
 permissions:
-  contents: write  # Required for creating GitHub releases
+  contents: read
 
 jobs:
+  tests:
+    uses: ./.github/workflows/ci.yml
   validate:
+    needs: tests
     runs-on: ubuntu-latest
 
     steps:
@@ -53,6 +56,8 @@ jobs:
   build-and-publish:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: validate
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
 
     steps:
@@ -77,6 +82,16 @@ jobs:
       - name: Check distribution packages
         run: |
           twine check dist/*
+
+      - name: Exercise the wheel outside the checkout
+        run: |
+          python -m venv "$RUNNER_TEMP/installed"
+          source "$RUNNER_TEMP/installed/bin/activate"
+          pip install dist/*.whl
+          cd "$RUNNER_TEMP"
+          drun --version
+          drun schema --json | python -m json.tool > /dev/null
+          python "$GITHUB_WORKSPACE/examples/demo.py"
 
       - name: Publish to PyPI
         env:
