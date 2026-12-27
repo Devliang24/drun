@@ -1,0 +1,70 @@
+"""Manage the official Drun skill independently of test execution."""
+from __future__ import annotations
+
+import json
+from typing import Annotated, Optional
+
+import typer
+
+from drun.skills.bundle import load_bundle
+from drun.skills.errors import SkillError
+from drun.skills.manager import manage
+from drun.skills.manifest import scan
+from drun.skills.targets import targets
+
+app = typer.Typer(no_args_is_help=True, help="Manage drun-usage offline. Agents: shared, codex, claude, opencode, pi, generic.")
+Agent = Annotated[Optional[str], typer.Option("--agent", help="shared, codex, claude, opencode, pi or generic")]
+Scope = Annotated[Optional[str], typer.Option("--scope", help="project or user")]
+Root = Annotated[Optional[str], typer.Option("--project-root", help="Existing project directory")]
+Dry = Annotated[bool, typer.Option("--dry-run", help="Show the plan without writing files")]
+Json = Annotated[bool, typer.Option("--json", help="Emit drun.skill.v1 JSON")]
+
+
+def execute(command, agent, scope, project_root, json_output, **options):
+    data = error = None
+    code = 0
+    try:
+        try:
+            bundle = load_bundle()
+        except (ValueError, OSError, RecursionError):
+            raise SkillError(2) from None
+        selected = targets(agent, scope, project_root)
+        if command == "list":
+            data = dict(installations=[scan(t, bundle).describe() for t in selected])
+        else:
+            data = manage(command, selected[0], bundle, agent=agent, **options)
+    except (SkillError, OSError) as exc:
+        err = exc if isinstance(exc, SkillError) else SkillError(6, exit_code=2)
+        data, code = err.data, err.exit_code
+        error = dict(code=err.code, message=str(err))
+    if json_output:
+        typer.echo(json.dumps(dict(schema_version="drun.skill.v1", command="skill." + command,
+                                   ok=not code, data=data, error=error)))
+    else:
+        if data:
+            for row in data.get("installations", [data]):
+                typer.echo("  ".join([row["scope"], ",".join(row["agents"]), row["status"],
+                                      row["version"] or "-", row["path"]]))
+                if row.get("action"):
+                    typer.echo(("Plan: " if row["dry_run"] else "Result: ") + row["action"])
+                for key in ("custom", "missing", "modified"):
+                    if row[key]:
+                        typer.echo(f"{key}: {json.dumps(row[key])}")
+        if error:
+            typer.echo(error["code"] + " " + error["message"], err=True)
+    if code:
+        raise typer.Exit(code)
+
+
+@app.command()
+def install(agent: Agent = "shared", scope: Scope = "project", project_root: Root = None,
+            dry_run: Dry = False, json_output: Json = False,
+            adopt: bool = typer.Option(False, "--adopt", help="Register an exact official manual copy")):
+    """Install the bundled skill. Existing edits and unknown copies are protected."""
+    execute("install", agent, scope, project_root, json_output, dry_run=dry_run, adopt=adopt)
+
+
+@app.command("list")
+def list_skills(agent: Agent = None, scope: Scope = None, project_root: Root = None, json_output: Json = False):
+    """List project and user targets once per physical directory."""
+    execute("list", agent, scope, project_root, json_output)

@@ -1322,5 +1322,9 @@ app.add_typer(api_app, name="api")
 from drun.commands.coverage import app as coverage_app
 
 app.add_typer(coverage_app, name="coverage")
+from drun.commands.skill import app as skill_app
+
+app.add_typer(skill_app, name="skill")
+
 if __name__ == "__main__":
     app()
