@@ -31,6 +31,8 @@ def plan(command, state, bundle, *, adopt, repair):
             raise SkillError(7)
     if not state.record:
         raise SkillError(12)
+    if command == "uninstall":
+        return "uninstall", differences(state, {})
     if command == "update":
         from .manifest import version
         if version(state.known_version) > version(bundle.version):

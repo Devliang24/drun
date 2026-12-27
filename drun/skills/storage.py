@@ -63,7 +63,7 @@ def apply(before, bundle, action, changes):
     with locked(target):
         assert_same(before, bundle)
         target.record().parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        record = make_receipt(before, bundle, action)
+        record = None if action == "uninstall" else make_receipt(before, bundle, action)
         if action == "adopt":
             write_json(target.record(), record)
             if scan(target, bundle).record != record:
@@ -87,6 +87,8 @@ def prepare(stage, before, bundle, changes):
             raise SkillError(5)
         dest.write_bytes(bundle.documents[name])
         expected[name] = bundle.hashes[name]
+    if changes["removed"] and (stage / "references").is_dir() and not any((stage / "references").iterdir()):
+        (stage / "references").rmdir()
     if inventory(stage)[0] != expected:
         raise SkillError(8)
     return expected
@@ -114,12 +116,17 @@ def switch(before, bundle, record, changes):
             if before.exists:
                 target.path.rename(backup / "original")
                 moved = True
-            stage.rename(target.path)
-            placed = True
-            write_json(target.record(), record)
+            if any(stage.iterdir()):
+                stage.rename(target.path)
+                placed = True
+            if record is None:
+                target.record().unlink()
+            else:
+                write_json(target.record(), record)
             saved = True
             result = scan(target, bundle, verifying=True)
-            if result.status != "installed" or result.hashes != expected or result.record != record:
+            if (result.problem or (record and result.status != "installed") or result.exists != placed
+                    or result.hashes != expected or result.record != record):
                 raise SkillError(8)
             journal.unlink()
         except BaseException:

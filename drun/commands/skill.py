@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from typing import Annotated, Optional
 
 import typer
@@ -72,6 +73,22 @@ def update(agent: Agent = "shared", scope: Scope = "project", project_root: Root
            repair: bool = typer.Option(False, "--repair", help="Restore missing managed files")):
     """Update from this Drun installation without downloading or overwriting local edits."""
     execute("update", agent, scope, project_root, json_output, dry_run=dry_run, repair=repair)
+
+
+def confirm_uninstall(info, changes):
+    if not sys.stdin.isatty():
+        return False
+    typer.echo("Remove managed files only: " + json.dumps(changes["removed"]))
+    return typer.confirm(f"Remove {info['path']} for {', '.join(info['agents'])}?", default=False)
+
+
+@app.command()
+def uninstall(agent: Agent = "shared", scope: Scope = "project", project_root: Root = None,
+              dry_run: Dry = False, json_output: Json = False,
+              yes: bool = typer.Option(False, "--yes", help="Confirm removal of verified owned files only")):
+    """Remove managed files only. Shared targets affect all aliases, use --agent shared."""
+    execute("uninstall", agent, scope, project_root, json_output, dry_run=dry_run, yes=yes,
+            confirm=None if json_output else confirm_uninstall)
 
 
 @app.command("list")
