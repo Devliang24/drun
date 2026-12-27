@@ -47,6 +47,8 @@ def execute(command, agent, scope, project_root, json_output, **options):
                                       row["version"] or "-", row["path"]]))
                 if row.get("action"):
                     typer.echo(("Plan: " if row["dry_run"] else "Result: ") + row["action"])
+                for key, names in row.get("files", {}).items():
+                    typer.echo(f"{key}: {len(names)}")
                 for key in ("custom", "missing", "modified"):
                     if row[key]:
                         typer.echo(f"{key}: {json.dumps(row[key])}")
@@ -62,6 +64,14 @@ def install(agent: Agent = "shared", scope: Scope = "project", project_root: Roo
             adopt: bool = typer.Option(False, "--adopt", help="Register an exact official manual copy")):
     """Install the bundled skill. Existing edits and unknown copies are protected."""
     execute("install", agent, scope, project_root, json_output, dry_run=dry_run, adopt=adopt)
+
+
+@app.command()
+def update(agent: Agent = "shared", scope: Scope = "project", project_root: Root = None,
+           dry_run: Dry = False, json_output: Json = False,
+           repair: bool = typer.Option(False, "--repair", help="Restore missing managed files")):
+    """Update from this Drun installation without downloading or overwriting local edits."""
+    execute("update", agent, scope, project_root, json_output, dry_run=dry_run, repair=repair)
 
 
 @app.command("list")

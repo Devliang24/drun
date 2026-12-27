@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
@@ -57,7 +58,7 @@ def assert_same(before, bundle, *, verifying=False):
         raise SkillError(9)
 
 
-def apply(before, bundle, action):
+def apply(before, bundle, action, changes):
     target = before.target
     with locked(target):
         assert_same(before, bundle)
@@ -69,42 +70,79 @@ def apply(before, bundle, action):
                 target.record().unlink()
                 raise SkillError(8)
             return
-        switch(before, bundle, record)
+        switch(before, bundle, record, changes)
 
 
-def switch(before, bundle, record):
+def prepare(stage, before, bundle, changes):
+    if before.exists:
+        shutil.copytree(before.target.path, stage, dirs_exist_ok=True, symlinks=True)
+    expected = before.hashes.copy()
+    for name in changes["removed"]:
+        (stage / name).unlink(missing_ok=True)
+        expected.pop(name, None)
+    for name in changes["added"] + changes["updated"]:
+        dest = stage / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if name in changes["added"] and dest.exists():
+            raise SkillError(5)
+        dest.write_bytes(bundle.documents[name])
+        expected[name] = bundle.hashes[name]
+    if inventory(stage)[0] != expected:
+        raise SkillError(8)
+    return expected
+
+
+def switch(before, bundle, record, changes):
     target = before.target
     journal = target.record("transactions")
     journal.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     target.path.parent.mkdir(parents=True, exist_ok=True)
-    stage = journal.parent / (target.key + "-" + uuid4().hex + ".stage")
+    key = target.key + "-" + uuid4().hex
+    stage = journal.parent / (key + ".stage")
+    backup = target.state / "backups" / key
+    backup.mkdir(parents=True, mode=0o700)
     stage.mkdir(mode=0o700)
-    import shutil
     try:
-        for name, content in bundle.documents.items():
-            dest = stage / name
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(content)
-        if inventory(stage)[0] != bundle.hashes:
-            raise SkillError(8)
+        if before.record:
+            write_json(backup / "receipt.json", before.record)
+        expected = prepare(stage, before, bundle, changes)
         assert_same(before, bundle)
-        write_json(journal, dict(**target.identity, stage=stage.name))
-        installed = False
+        write_json(journal, dict(**target.identity, stage=stage.name, backup=key))
+        moved = placed = saved = False
         try:
+            assert_same(before, bundle, verifying=True)
+            if before.exists:
+                target.path.rename(backup / "original")
+                moved = True
             stage.rename(target.path)
-            installed = True
+            placed = True
             write_json(target.record(), record)
+            saved = True
             result = scan(target, bundle, verifying=True)
-            if result.status != "installed" or result.record != record:
+            if result.status != "installed" or result.hashes != expected or result.record != record:
                 raise SkillError(8)
+            journal.unlink()
         except BaseException:
-            if installed:
-                target.path.rename(stage)
-                target.record().unlink(missing_ok=True)
-            raise
-        finally:
-            if not installed or stage.exists() or target.record().exists():
+            try:
+                if placed:
+                    target.path.rename(stage)
+                if moved:
+                    (backup / "original").rename(target.path)
+                if saved:
+                    if before.record:
+                        write_json(target.record(), before.record)
+                    else:
+                        target.record().unlink(missing_ok=True)
+                assert_same(before, bundle, verifying=True)
                 journal.unlink()
+            except BaseException as exc:
+                raise SkillError(10) from exc
+            raise
     finally:
-        if stage.exists():
-            shutil.rmtree(stage)
+        if not journal.exists():
+            if stage.exists():
+                shutil.rmtree(stage)
+            if not any(backup.iterdir()):
+                backup.rmdir()
+
+
