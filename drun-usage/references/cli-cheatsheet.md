@@ -133,3 +133,5 @@ drun notify report.json email
 ```
 
 并发和自动恢复仅适合独立的只读请求。持久化日志不包含响应正文。通知重发读取 `-report` 产生的文件，预览确认后追加 `--send`。报告清理与运行历史清理范围不同。
+
+接口目录、request.api、contract.api、--impacted 和覆盖率的命令及限制见 [接口资产与契约](contracts.md)。

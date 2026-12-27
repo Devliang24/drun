@@ -253,6 +253,25 @@ def _build_step(step: StepResult, step_idx: Optional[int] = None) -> str:
     curl = step.curl or ""
 
     meta_snippets: List[str] = []
+    if step.contract:
+        meta_snippets.append(f"<span class='st-meta'>{_escape_html(step.contract['api_id'])}</span>")
+        for side, label in (("request", "请求"), ("response", "响应")):
+            detail = step.contract.get(side, {})
+            for violation in detail.get("violations", []):
+                if violation.get("expected"):
+                    continue
+                keyword = violation.get("keyword")
+                reason = {
+                    "required": "缺少必填字段",
+                    "type": "类型不符",
+                    "status": "未声明状态码",
+                    "media_type": "媒体类型不符",
+                }.get(keyword, keyword)
+                hint = f"{label}契约 · {reason} {violation.get('path', '')}"
+                meta_snippets.append(
+                    f"<span class='st-meta' style='color:var(--fail)'>{_escape_html(hint)}</span>"
+                )
+                break
     if request_meta_text:
         meta_snippets.append(f"<span class='st-meta'>{_escape_html(request_meta_text)}</span>")
     if status_meta_text:
@@ -349,8 +368,12 @@ def _build_step(step: StepResult, step_idx: Optional[int] = None) -> str:
 
     timeline = [dict(attempt=r.attempt, status=r.status, duration_ms=r.duration_ms,
                      http=r.response.get("status_code")) for r in step.attempts]
-    for label, rows in (("尝试记录", timeline), ("轮询记录", response_map.get("polls")),
-                        ("流式指标", response_map.get("stream_summary"))):
+    for label, rows in (
+        ("接口契约", step.contract),
+        ("尝试记录", timeline),
+        ("轮询记录", response_map.get("polls")),
+        ("流式指标", response_map.get("stream_summary")),
+    ):
         if rows:
             panels.append(f"<details><summary>{label}</summary><pre>{_escape_html(_json(rows))}</pre></details>")
     if step.sub_steps:
@@ -828,6 +851,36 @@ def write_html(report: RunReport, outfile: str | Path, environment: Optional[str
     head_parts.append("    </div>\n")
     head_parts.append("    <div class='toolbar'>\n      <div class='filters'>\n        <label class='chip'><input type='radio' name='status-filter' id='f-all' value='all' checked /> 全部</label>\n        <label class='chip'><input type='radio' name='status-filter' id='f-passed' value='passed' /> 通过</label>\n        <label class='chip'><input type='radio' name='status-filter' id='f-failed' value='failed' /> 失败</label>\n        <label class='chip'><input type='radio' name='status-filter' id='f-skipped' value='skipped' /> 跳过</label>\n      </div>\n      <button id='btn-toggle-expand' title='展开/收起全部' onclick=\"window.toggleAllSteps && window.toggleAllSteps(this)\">展开全部</button>\n    </div>\n  </div>\n")
 
+    if s.get("coverage"):
+        labels = {
+            "sent": "已发送",
+            "received": "收到响应",
+            "contract": "响应契约全部通过",
+            "passed": "含断言且全部通过",
+            "parameters": "请求参数",
+            "negative": "必填缺失验证",
+            "statuses": "响应分支",
+            "observed": "返回字段",
+            "fields": "契约字段",
+            "assertions": "业务断言字段",
+            "changed": "变更接口",
+            "verified_breaking": "高风险变更",
+        }
+        head_parts.append(
+            "<details open class='panel'><summary>接口覆盖率 · 按声明去重，分母为契约范围</summary><div class='summary'>"
+        )
+        for k, item in s["coverage"]["metrics"].items():
+            if not item["total"]:
+                continue
+            ratio = f"{item['count']} / {item['total']}"
+            head_parts.append(
+                f"<div class='badge'><span class='badge-label'>{_escape_html(labels.get(k, k))}</span><span class='badge-value'>{ratio}</span></div>"
+            )
+        head_parts.append(
+            "</div><details><summary>未覆盖项与统计明细</summary><pre>"
+            + _escape_html(_json(s["coverage"]))
+            + "</pre></details></details>"
+        )
     # Cases - 合并同名参数化用例
     merged_cases = _merge_parameterized_cases(report.cases)
     body_cases = []

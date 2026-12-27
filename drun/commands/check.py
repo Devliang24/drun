@@ -36,6 +36,7 @@ def _build_check_json_envelope(
     ok_count: int,
     failed_count: int,
     errors: list[dict],
+    previews=None,
 ) -> dict:
     return {
         "schema_version": "drun.agent.v1",
@@ -46,6 +47,7 @@ def _build_check_json_envelope(
             "ok": ok_count,
             "failed": failed_count,
             "errors": errors,
+            **({"contracts": previews} if previews else {}),
         },
         "error": None,
     }
@@ -94,14 +96,19 @@ def run_check(path: str, *, json_output: bool = False, quiet: bool = False) -> N
                 i += 1
                 continue
             base = len(m.group(1))
-            step_indent = base + 2
+            # YAML permits a block sequence directly under "steps:" without
+            # indentation. Derive the level from its first item so a nested
+            # check list is never mistaken for additional steps.
+            step_indent = None
             seen_first = False
             j = i + 1
             while j < len(lines):
                 ln = lines[j]
                 if ln.strip() and (len(ln) - len(ln.lstrip(" ")) <= base) and not ln.lstrip().startswith("-"):
                     break
-                if ln.startswith(" " * step_indent + "-"):
+                if step_indent is None and ln.lstrip().startswith("- "):
+                    step_indent = len(ln) - len(ln.lstrip(" "))
+                if step_indent is not None and ln.startswith(" " * step_indent + "- "):
                     if seen_first:
                         prev = lines[j - 1] if j - 1 >= 0 else ""
                         if prev.strip() != "":
@@ -115,6 +122,7 @@ def run_check(path: str, *, json_output: bool = False, quiet: bool = False) -> N
             i = j
         return True, None
 
+    previews = []
     ok = 0
     failed = 0
     total_errors = 0
@@ -127,7 +135,9 @@ def run_check(path: str, *, json_output: bool = False, quiet: bool = False) -> N
                 from drun.loader.parameters import expand_parameters
                 from drun.planning.planner import ExecutionPlan
                 groups = [(c, meta, expand_parameters(c.parameters, source_path=f)) for c in cases]
-                ExecutionPlan(groups, None, {}, {}).validate(preview=True)
+                plan = ExecutionPlan(groups, None, {}, {})
+                plan.validate(preview=True)
+                previews.extend(plan.contract_previews)
                 spacing_ok, spacing_msg = _check_steps_spacing(Path(f))
                 if not spacing_ok:
                     diagnostics = [
@@ -192,6 +202,7 @@ def run_check(path: str, *, json_output: bool = False, quiet: bool = False) -> N
                     ok_count=ok,
                     failed_count=failed,
                     errors=json_errors,
+                    previews=previews,
                 ),
                 ensure_ascii=False,
                 indent=2,

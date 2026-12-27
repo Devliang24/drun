@@ -44,7 +44,7 @@ def retry_after(headers: dict) -> float:
         return 0.
 
 
-def poll_request(client, request, policy, evaluate, gate=None):
+def poll_request(client, request, policy, evaluate, gate=None, observe=None):
     deadline = time.monotonic() + parse_duration(policy.timeout)
     events = []
     response = {}
@@ -62,6 +62,13 @@ def poll_request(client, request, policy, evaluate, gate=None):
         events.append({"index": index + 1, "status": response.get("status_code"),
                        "duration_ms": response.get("elapsed_ms"), "conditions": [
                            c.model_dump() for c in failed + done]})
+        if observe:
+            from drun.contracts.validation import blocked
+
+            events[-1]["contract"] = observe(response)
+            if blocked(events[-1]["contract"]):
+                reason = "response_contract"
+                break
         if time.monotonic() >= deadline:
             break
         if response.get("status_code") in (401, 403):

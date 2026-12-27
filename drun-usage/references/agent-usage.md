@@ -233,3 +233,5 @@ SSE 请求使用 `stream: true`，按需指定 `stream_protocol: chat`、`respon
 - JSON 预览的 `runtime_only` 标注无法静态求值的模板。失败类别见 `summary.failure_categories`。请求 ID 与 trace ID 在响应头存在时写入相应步骤。历史记录仅保存这些标识、断言编号和状态等摘要，请使用不含个人信息的标识。
 - `history ID --diff OTHER` 从 ID 到 OTHER 返回 new_failures、recovered、persistent_failures、changes。只有明确失败后通过才算恢复。未参与子运行的实例不能据此认定恢复。
 - 新旧历史指纹格式不同，旧记录可查，恢复前请重新生成基线。命令自动生成的输出路径增加随机后缀，显式指定的输出文件仍由调用者负责避免覆盖。
+
+接口目录、request.api、contract.api、--impacted 和覆盖率的命令及限制见 [接口资产与契约](contracts.md)。

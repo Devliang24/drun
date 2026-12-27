@@ -68,3 +68,7 @@ Domain expert: “对。Step Lifecycle 负责时机和顺序，Step Outcome 负�
 - **Actor** 在单个实例内持有独立客户端和变量上下文。显式 share 允许传递成功提取的业务字段。
 - **Poll** 重复观察只读接口，按业务状态决定结束。retry 处理步骤失败后的再次尝试。两者互斥。
 - **Embedded transport** 由宿主核对身份、允许的请求和业务预期。引擎只负责单步观察及结构化断言。项目规则留在宿主。
+
+## 接口资产
+
+**API Definition** 是命名空间内可复用的方法、路径、参数和响应分支。**Binding** 将 request.api 或 contract.api 关联到该定义。解析后的步骤仍然是 Request Step，执行目标规则不变。**Contract Result** 独立记录结构校验与预期违规。**Coverage Evidence** 记录实际执行观察到的声明项，设计覆盖与运行覆盖分开统计。**Impact** 按文档语义差异和调用链选出需要复核的完整用例。

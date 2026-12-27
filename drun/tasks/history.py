@@ -37,6 +37,9 @@ def input_digests(plan):
         if source in stack:
             raise LoadError("Cyclic invoke dependency")
         definitions.append((case.model_dump(), str(source)))
+        for index, step in enumerate(case.steps):
+            if step.binding:
+                definitions.append((index, step.binding.signature()))
         if not source:
             return
         for step in case.steps:

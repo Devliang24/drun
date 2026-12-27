@@ -77,3 +77,5 @@ description: 面向 drun 深度使用与实战生成的跨 Agent skill，适用�
 - 用户明确在意目录落点，但当前没有约定
 
 其余情况直接做合理假设，并在答案里写清楚假设。
+
+接口资产、OpenAPI、契约检查、变更回归与覆盖率见 [contracts.md](references/contracts.md)。原生 request 可继续独立使用。

@@ -158,3 +158,5 @@ CSV 当前不支持 `rows`、`where`、`filter` 等按行过滤 DSL。
 - 旧 `loop` / `foreach` 改为 `retry`。
 
 旧 `repeat` 已移除。重试成功后会停止，固定重复执行请使用参数化。
+
+接口目录、request.api、contract.api、--impacted 和覆盖率的命令及限制见 [接口资产与契约](contracts.md)。

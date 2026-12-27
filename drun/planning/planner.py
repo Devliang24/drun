@@ -76,6 +76,37 @@ class ExecutionPlan:
                     raise LoadError(f"Unknown actor: {step.actor}")
             if meta.get("file") and Path(meta["file"]).is_file():
                 validate_calls(case, Path(meta["file"]))
+        self.contract_previews = []
+        for case, meta, rows in self.groups:
+            for step in case.steps:
+                if not step.binding:
+                    continue
+                from drun.api.binding import preview_path
+                from drun.contracts.validation import blocked, inspect_request
+
+                for params in rows:
+                    values = preview_variables(case, params, self.overrides, self.env)
+                    actor = self.actors.get(step.actor)
+                    values.update(actor.variables if actor else {})
+                    values.update(static_render(step.variables, values, self.env))
+                    values.update(self.overrides)
+                    request = static_render(step.request.model_dump(exclude_none=True), values, self.env)
+                    request["path"] = preview_path(step, values, self.env)
+                    observation = inspect_request(
+                        step, request, actor.headers if actor else case.config.headers, True
+                    )
+                    self.contract_previews.append(
+                        dict(
+                            file=meta.get("file"),
+                            line=step.source_line,
+                            api=step.binding.op.id,
+                            **observation,
+                        )
+                    )
+                    if preview and blocked(observation):
+                        raise LoadError(
+                            f"{step.binding.op.id} line {step.source_line} contract violation: {observation['violations']}"
+                        )
         ids = [case.config.id for case, _, _ in self.groups if case.config.id]
         if len(ids) != len(set(ids)):
             raise LoadError("Duplicate config.id in selected cases")

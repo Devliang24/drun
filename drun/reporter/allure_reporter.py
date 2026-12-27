@@ -81,6 +81,12 @@ def _step_to_allure(out_dir: Path, case_uuid: str, st: StepResult, start_ms: int
         "parameters": [],
     }
 
+    if st.contract:
+        step_obj["attachments"].append(
+            _attach(out_dir, case_uuid, "Contract", _as_json(st.contract), "application/json", ".json")
+        )
+    for child in st.sub_steps:
+        step_obj["steps"].append(_step_to_allure(out_dir, case_uuid, child, start_ms))
     # Attach request/response/cURL/checks/extracts
     # Use already-masked request/response in StepResult
     try:
@@ -188,7 +194,18 @@ def write_allure_results(report: RunReport, out_dir: str | Path) -> None:
             "parameters": parameters,
             "labels": labels,
             "steps": steps,
-            "attachments": [],  # top-level attachments not used for now
+            "attachments": [
+                _attach(
+                    out,
+                    test_uuid,
+                    "Coverage",
+                    _as_json(report.summary["coverage"]),
+                    "application/json",
+                    ".json",
+                )
+            ]
+            if report.summary.get("coverage")
+            else [],
             "historyId": history_id,
             "testCaseId": history_id,
         }

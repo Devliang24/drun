@@ -228,6 +228,32 @@ class _DrunRootGroup(typer.core.TyperGroup):
     def main(self, args=None, **kwargs):
         # Route parser errors (including errors before a callback) through the v1 envelope.
         argv = list(sys.argv[1:] if args is None else args)
+        if argv and argv[0] in ("api", "coverage") and "--json" in argv and "--help" not in argv:
+            try:
+                result = (
+                    super().main(
+                        args=argv,
+                        standalone_mode=False,
+                        **{k: v for k, v in kwargs.items() if k != "standalone_mode"},
+                    )
+                    or 0
+                )
+                if kwargs.get("standalone_mode", True):
+                    raise SystemExit(result)
+                return result
+            except click.UsageError:
+                typer.echo(
+                    json.dumps(
+                        dict(
+                            schema_version="drun.assets.v1",
+                            command=argv[0],
+                            ok=False,
+                            data=None,
+                            error={"message": "Invalid command arguments"},
+                        )
+                    )
+                )
+                raise SystemExit(2)
         names = {"c": "check", "r": "run", "q": "quick", "schema": "schema"}
         if not argv or argv[0] not in names or "--json" not in argv or "--help" in argv:
             return super().main(args=args, **kwargs)
@@ -350,7 +376,13 @@ def main(
     ),
 ):
     """drun - Zero-code HTTP API test framework"""
-    pass
+    from drun.api.binding import catalogs, policy_override
+
+    ctx = click.get_current_context()
+    token = catalogs.set({})
+    prior = policy_override.set(None)
+    ctx.call_on_close(lambda: catalogs.reset(token))
+    ctx.call_on_close(lambda: policy_override.reset(prior))
 
 
 # Unified convert entrypoint (auto-detect by suffix)
@@ -580,15 +612,20 @@ quick = app.command("q")(quick)
 @app.command("r")
 def r(
     path: str = typer.Argument(
-        ..., metavar="PATH",
+        ...,
+        metavar="PATH",
         help="运行目标（文件/目录；支持 <path>:<case[,case]>）。例: tcases:登录",
     ),
     k: Optional[str] = typer.Option(
         None, "-k", help='标签过滤表达式。例: -k "smoke and not slow"', metavar=""
     ),
-    vars: List[str] = typer.Option([], "-vars", help="变量覆盖 k=v（可重复）。例: -vars token=abc", metavar=""),
+    vars: List[str] = typer.Option(
+        [], "-vars", help="变量覆盖 k=v（可重复）。例: -vars token=abc", metavar=""
+    ),
     failfast: bool = typer.Option(False, "-failfast", help="遇到首个失败即停止。例: -failfast"),
-    report: Optional[str] = typer.Option(None, "-report", help="输出 JSON 报告文件。例: -report reports/result.json", metavar=""),
+    report: Optional[str] = typer.Option(
+        None, "-report", help="输出 JSON 报告文件。例: -report reports/result.json", metavar=""
+    ),
     html: Optional[str] = typer.Option(
         None,
         "-html",
@@ -702,17 +739,30 @@ def r(
         help="JSON/报告响应体最大字节数，超出则截断",
         metavar="",
     ),
-    record: bool = typer.Option(False, "--record", help="Record step receipts locally and isolate extracts per instance"),
-    resume: Optional[str] = typer.Option(None, "--resume", help="Resume unstarted read-only instances by run_id"),
-    instance: Optional[str] = typer.Option(None, "--instance", help="Exact instance ID for --resume or --rerun"),
-    rerun: Optional[str] = typer.Option(None, "--rerun", help="Replay failed reads and their safe dependencies by run_id"),
+    record: bool = typer.Option(
+        False, "--record", help="Record step receipts locally and isolate extracts per instance"
+    ),
+    resume: Optional[str] = typer.Option(
+        None, "--resume", help="Resume unstarted read-only instances by run_id"
+    ),
+    instance: Optional[str] = typer.Option(
+        None, "--instance", help="Exact instance ID for --resume or --rerun"
+    ),
+    rerun: Optional[str] = typer.Option(
+        None, "--rerun", help="Replay failed reads and their safe dependencies by run_id"
+    ),
     workers: int = typer.Option(1, "--workers", min=1, max=32, help="Concurrent independent reads"),
-    rate: float = typer.Option(0., "--rate", min=0, help="Max requests per second, 0 disables"),
-    actor_rate: float = typer.Option(0., "--actor-rate", min=0, help="Maximum requests/second per actor"),
+    rate: float = typer.Option(0.0, "--rate", min=0, help="Max requests per second, 0 disables"),
+    actor_rate: float = typer.Option(0.0, "--actor-rate", min=0, help="Maximum requests/second per actor"),
     no_retry: bool = typer.Option(False, "--no-retry", help="Limit request and invoke steps to one attempt"),
     progress: bool = typer.Option(False, "--progress", help="Write progress to stderr"),
     summary_only: bool = typer.Option(False, "--summary-only", help="Omit case details in agent JSON"),
-    recursive: bool = typer.Option(False, "--changed-recursive", help="Include indirect callers of changed cases"),
+    impacted: bool = typer.Option(False, "--impacted"),
+    base_ref: Optional[str] = typer.Option(None, "--base-ref"),
+    contract_mode: Optional[str] = typer.Option(None, "--contract"),
+    recursive: bool = typer.Option(
+        False, "--changed-recursive", help="Include indirect callers of changed cases"
+    ),
     changed: bool = typer.Option(
         False,
         "--changed",
@@ -721,6 +771,11 @@ def r(
     ),
 ):
     """Run test cases or suites."""
+    from drun.api.binding import policy_override
+
+    if contract_mode not in (None, "off", "warn", "strict"):
+        raise typer.BadParameter("Expected off, warn or strict")
+    policy_override.set(contract_mode)
     secrets_mode = (secrets or "plain").strip().lower()
     if secrets_mode not in {"plain", "mask"}:
         message = "Invalid -secrets value. Use 'plain' or 'mask'."
@@ -785,9 +840,20 @@ def r(
         quiet=quiet,
         json_all=json_all,
         max_response_size=max_response_size,
-        changed=changed, recursive=recursive,
-        record=record, resume=resume, rerun=rerun, instance=instance, workers=workers, rate=rate,
-        progress=progress, summary_only=summary_only, actor_rate=actor_rate, no_retry=no_retry,
+        changed=changed,
+        recursive=recursive,
+        impacted=impacted,
+        base_ref=base_ref,
+        record=record,
+        resume=resume,
+        rerun=rerun,
+        instance=instance,
+        workers=workers,
+        rate=rate,
+        progress=progress,
+        summary_only=summary_only,
+        actor_rate=actor_rate,
+        no_retry=no_retry,
     )
 
 
@@ -1245,5 +1311,11 @@ def history(run_id: Optional[str] = typer.Argument(None),
     typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
 
 
+from drun.commands.api import app as api_app
+
+app.add_typer(api_app, name="api")
+from drun.commands.coverage import app as coverage_app
+
+app.add_typer(coverage_app, name="coverage")
 if __name__ == "__main__":
     app()

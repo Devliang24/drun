@@ -22,6 +22,38 @@ def find_top_level_key_location(raw_text: str | None, key: str) -> int | None:
     return None
 
 
+_STEPS = re.compile(r"^( *)steps\s*:\s*(?:#.*)?$")
+_ITEM = re.compile(r"^ *-(?:\s|$)")
+
+
+def _step_start(lines: list[str], step_index: int) -> tuple[int, int] | None:
+    """Find the direct children of steps, independent of mapping key order."""
+    base = indent = None
+    for idx, line in enumerate(lines):
+        if base is None:
+            match = _STEPS.match(line)
+            if match:
+                base = len(match[1])
+            continue
+        stripped = line.lstrip(" ")
+        if not stripped or stripped.startswith("#"):
+            continue
+        level = len(line) - len(stripped)
+        if not _ITEM.match(line):
+            if level <= base:
+                break
+            continue
+        if level < base:
+            break
+        if indent is None:
+            indent = level
+        if level == indent:
+            if step_index == 0:
+                return idx, level
+            step_index -= 1
+    return None
+
+
 def find_step_field_location(
     raw_text: str,
     step_index: int,
@@ -30,21 +62,10 @@ def find_step_field_location(
     """Locate the line/indentation for a field inside a step."""
 
     lines = raw_text.splitlines()
-    step_pattern = re.compile(r"^\s*-\s+name\s*:")
-    current_step = -1
-    step_indent = None
-    step_start = None
-
-    for idx, line in enumerate(lines):
-        if step_pattern.match(line):
-            current_step += 1
-            if current_step == step_index:
-                step_indent = len(line) - len(line.lstrip(" "))
-                step_start = idx
-                break
-
-    if step_start is None or step_indent is None:
+    start = _step_start(lines, step_index)
+    if start is None:
         return None
+    step_start, step_indent = start
 
     expected_indent = step_indent + 2
     field_prefix = f"{field}:"
@@ -53,7 +74,7 @@ def find_step_field_location(
         line = lines[idx]
         stripped = line.lstrip()
         indent = len(line) - len(stripped)
-        if step_pattern.match(line) and indent <= step_indent:
+        if indent <= step_indent and _ITEM.match(line):
             break
         if not stripped:
             continue
@@ -73,21 +94,10 @@ def find_request_subfield_location(
     """Best-effort locate a request subfield line, e.g. `request.json`."""
 
     lines = raw_text.splitlines()
-    step_pattern = re.compile(r"^\s*-\s+name\s*:")
-    current_step = -1
-    step_indent = None
-    step_start = None
-
-    for idx, line in enumerate(lines):
-        if step_pattern.match(line):
-            current_step += 1
-            if current_step == step_index:
-                step_indent = len(line) - len(line.lstrip(" "))
-                step_start = idx
-                break
-
-    if step_start is None or step_indent is None:
+    start = _step_start(lines, step_index)
+    if start is None:
         return None
+    step_start, step_indent = start
 
     expected_step_child_indent = step_indent + 2
     request_indent = None
@@ -96,7 +106,7 @@ def find_request_subfield_location(
         line = lines[idx]
         stripped = line.lstrip()
         indent = len(line) - len(stripped)
-        if step_pattern.match(line) and indent <= step_indent:
+        if indent <= step_indent and _ITEM.match(line):
             break
         if not stripped:
             continue
@@ -130,21 +140,10 @@ def find_step_child_location(
     field: str,
 ) -> tuple[int, str] | None:
     lines = raw_text.splitlines()
-    step_pattern = re.compile(r"^\s*-\s+name\s*:")
-    current_step = -1
-    step_indent = None
-    step_start = None
-
-    for idx, line in enumerate(lines):
-        if step_pattern.match(line):
-            current_step += 1
-            if current_step == step_index:
-                step_indent = len(line) - len(line.lstrip(" "))
-                step_start = idx
-                break
-
-    if step_start is None or step_indent is None:
+    start = _step_start(lines, step_index)
+    if start is None:
         return None
+    step_start, step_indent = start
 
     expected_indent = step_indent + 2
     field_prefix = f"{field}:"
@@ -152,7 +151,7 @@ def find_step_child_location(
         line = lines[idx]
         stripped = line.lstrip()
         indent = len(line) - len(stripped)
-        if step_pattern.match(line) and indent <= step_indent:
+        if indent <= step_indent and _ITEM.match(line):
             break
         if not stripped:
             continue
@@ -163,14 +162,11 @@ def find_step_child_location(
 
 def find_step_item_location(raw_text: str, step_index: int) -> tuple[int, str] | None:
     lines = raw_text.splitlines()
-    step_pattern = re.compile(r"^\s*-\s+name\s*:")
-    current_step = -1
-    for idx, line in enumerate(lines):
-        if step_pattern.match(line):
-            current_step += 1
-            if current_step == step_index:
-                return idx + 1, line.rstrip()
-    return None
+    start = _step_start(lines, step_index)
+    if start is None:
+        return None
+    idx, _ = start
+    return idx + 1, lines[idx].rstrip()
 
 
 def find_step_check_item_location(
@@ -179,21 +175,10 @@ def find_step_check_item_location(
     check_index: int,
 ) -> tuple[int, str] | None:
     lines = raw_text.splitlines()
-    step_pattern = re.compile(r"^\s*-\s+name\s*:")
-    current_step = -1
-    step_indent = None
-    step_start = None
-
-    for idx, line in enumerate(lines):
-        if step_pattern.match(line):
-            current_step += 1
-            if current_step == step_index:
-                step_indent = len(line) - len(line.lstrip(" "))
-                step_start = idx
-                break
-
-    if step_start is None or step_indent is None:
+    start = _step_start(lines, step_index)
+    if start is None:
         return None
+    step_start, step_indent = start
 
     check_start = None
     check_indent = None
@@ -202,7 +187,7 @@ def find_step_check_item_location(
         line = lines[idx]
         stripped = line.lstrip()
         indent = len(line) - len(stripped)
-        if step_pattern.match(line) and indent <= step_indent:
+        if indent <= step_indent and _ITEM.match(line):
             break
         if not stripped:
             continue
@@ -215,16 +200,19 @@ def find_step_check_item_location(
         return None
 
     current_check = -1
-    expected_check_indent = check_indent + 2
+    expected_check_indent = None
     for idx in range(check_start + 1, len(lines)):
         line = lines[idx]
         stripped = line.lstrip()
         indent = len(line) - len(stripped)
-        if not stripped:
+        if not stripped or stripped.startswith("#"):
             continue
-        if indent <= check_indent and not stripped.startswith("#"):
+        item = _ITEM.match(line)
+        if indent < check_indent or (indent == check_indent and not item):
             break
-        if stripped.startswith("-") and indent == expected_check_indent:
+        if item and expected_check_indent is None:
+            expected_check_indent = indent
+        if item and indent == expected_check_indent:
             current_check += 1
             if current_check == check_index:
                 return idx + 1, line.rstrip()

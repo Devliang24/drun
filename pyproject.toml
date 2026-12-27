@@ -40,6 +40,7 @@ Changelog = "https://github.com/Devliang24/drun/blob/main/RELEASES.md"
 drun = "drun.cli:app"
 
 [project.optional-dependencies]
+contracts = ["jsonschema>=4.20"]
 dev = [
   "build>=1.2",
   "pytest>=9.0.2",

@@ -174,7 +174,9 @@ def _is_project_root_target(directory: Path) -> bool:
 
 def _discover_yaml_files(directory: Path) -> list[Path]:
     files = sorted(directory.rglob("*.yaml")) + sorted(directory.rglob("*.yml"))
-    return sorted(files)
+    from drun.api.binding import exclude_assets
+
+    return sorted(exclude_assets(files, directory))
 
 
 def discover(paths: Sequence[str | Path]) -> List[Path]:

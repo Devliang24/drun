@@ -59,6 +59,8 @@ def policies(case, source, stack=(), exported=None):
         if needs is not None:
             # Never skip a known producer when the target references its value.
             rendered = str(step.model_dump(exclude={"id", "name", "depends_on", "extract", "export"}))
+            if step.binding:
+                rendered += str(step.binding.values)
             names = set(re.findall(r"[a-zA-Z_][a-zA-Z_0-9]*", rendered)) if "$" in rendered or "{{" in rendered else set()
             needs = list(dict.fromkeys([*needs, *(v for k, v in producers.items() if k in names)]))
         result[name] = {"needs": needs, "blocked": reason}

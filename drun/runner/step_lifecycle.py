@@ -42,8 +42,12 @@ class StepLifecycleResult:
 
 
 def _local_error(result: StepResult) -> bool:
-    return bool(result.response.get("save_error") or result.category == "artifact_error"
-                or any(_local_error(child) for child in result.sub_steps))
+    return bool(
+        result.response.get("save_error")
+        or result.category in ("artifact_error", "request_contract", "response_contract")
+        or bool(result.contract and result.error == "contract_failed")
+        or any(_local_error(child) for child in result.sub_steps)
+    )
 
 
 class StepLifecycle:
@@ -411,6 +415,32 @@ class StepLifecycle:
             )
             req_rendered_attempt = request_projection.runtime_request
 
+            contract = None
+            if step.binding:
+                from drun.contracts.validation import blocked, inspect_request, inspect_response
+
+                observation = inspect_request(step, req_rendered_attempt, getattr(client, "headers", None))
+                contract = dict(
+                    api_id=step.binding.op.id,
+                    source=step.binding.op.source,
+                    fingerprint=step.binding.op.fingerprint,
+                    request=observation,
+                    sent=False,
+                    verifies=step.binding.policy.get("verifies", {}),
+                )
+                if blocked(observation):
+                    final_sr = StepResult(
+                        name=rendered_step_name,
+                        status="failed",
+                        category="request_contract",
+                        source_file=step.source_file or context.source,
+                        source_line=step.source_line,
+                        error="Request contract failed",
+                        contract=contract,
+                        attempt=attempt,
+                        attempt_total=retry_max,
+                    )
+                    break
             self._log_request_start(
                 context=context,
                 rendered_step_name=rendered_step_name,
@@ -430,8 +460,17 @@ class StepLifecycle:
                                                funcs=context.funcs, envmap=context.envmap, resp_obj=response)[0]
 
                     gate = getattr(runner, "before_request", None)
-                    resp_obj = poll_request(client, req_rendered_attempt, step.poll, evaluate,
-                                            (lambda: gate(step.actor)) if gate else None)
+                    observe = None
+                    if step.binding and step.binding.policy["poll_scope"] == "each":
+                        observe = lambda response: inspect_response(step, response)
+                    resp_obj = poll_request(
+                        client,
+                        req_rendered_attempt,
+                        step.poll,
+                        evaluate,
+                        (lambda: gate(step.actor)) if gate else None,
+                        observe,
+                    )
                 else:
                     if getattr(runner, "before_request", None):
                         runner.before_request(step.actor)
@@ -449,6 +488,9 @@ class StepLifecycle:
                     attempt_total=retry_max,
                     error=str(e),
                 )
+                if contract:
+                    contract["sent"] = None
+                    sr.contract = contract
                 sr.category = "timeout" if "timeout" in type(e).__name__.lower() else "network_error"
                 sr.source_file = step.source_file or context.source
                 sr.source_line = step.source_line
@@ -460,6 +502,19 @@ class StepLifecycle:
                 sleep_every(retry_every, attempt)
                 continue
 
+            contract_failed = False
+            if contract:
+                validation = inspect_response(step, resp_obj)
+                from drun.coverage.evidence import observe
+
+                contract.update(
+                    response=validation,
+                    sent=bool(resp_obj.get("status_code")),
+                    fields=observe(step.binding.op, validation, req_rendered_attempt, resp_obj),
+                )
+                if step.poll:
+                    contract["polls"] = [p["contract"] for p in resp_obj["polls"] if "contract" in p]
+                contract_failed = blocked(validation)
             last_response = resp_obj
             if resp_obj.get("url") and resp_obj["url"] != req_rendered_attempt.get("path"):
                 request_projection = finalize_request_projection(
@@ -474,6 +529,7 @@ class StepLifecycle:
                 context=StepOutcomeContext(
                     step=step,
                     resp_obj=resp_obj,
+                    contract_failed=contract_failed,
                     variables=attempt_vars,
                     ctx=context.ctx,
                     global_vars=context.global_vars,
@@ -508,6 +564,7 @@ class StepLifecycle:
                     extracts=outcome.extracts,
                     duration_ms=resp_obj.get("elapsed_ms") or 0.0,
                     error=outcome.error,
+                    contract=contract,
                 )
                 final_sr = sr
                 teardown_variables_final = final_variables
@@ -537,7 +594,10 @@ class StepLifecycle:
                 extracts=outcome.extracts,
                 duration_ms=resp_obj.get("elapsed_ms") or 0.0,
                 error=outcome.error,
+                contract=contract,
             )
+            if contract_failed:
+                sr.category = "response_contract"
             if resp_obj.get("stream_summary", {}).get("error"):
                 sr.category = "stream_error"
                 sr.error = resp_obj["stream_summary"]["error"]
@@ -568,6 +628,17 @@ class StepLifecycle:
                 error="step did not produce a result",
             )
 
+        if final_sr.contract and runner.log:
+            for side in ("request", "response"):
+                diagnostic = final_sr.contract.get(side, {})
+                if diagnostic.get("status") in ("warning", "failed", "unsupported", "error"):
+                    runner.log.warning(
+                        "[CONTRACT] %s %s %s %s",
+                        final_sr.contract["api_id"],
+                        side,
+                        diagnostic["status"],
+                        diagnostic["violations"][:3],
+                    )
         if retry_max > 1 and attempt_results:
             final_sr.attempts = [result.model_copy(deep=True) for result in attempt_results]
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 from os import PathLike
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_serializer
 
 
 def to_report_safe(value: Any) -> Any:
@@ -58,6 +58,7 @@ class CheckResult(BaseModel):
 
 
 class StepResult(BaseModel):
+    contract: Optional[Dict[str, Any]] = None
     step_id: str | None = None
     actor: str | None = None
     category: str | None = None
@@ -77,7 +78,13 @@ class StepResult(BaseModel):
     error: Optional[str] = None
     sub_steps: List["StepResult"] = Field(default_factory=list)
     attempts: List["StepResult"] = Field(default_factory=list)
-    # httpstat 字段已移除
+
+    @model_serializer(mode="wrap")
+    def _keep_legacy_shape(self, handler):
+        value = handler(self)
+        if self.contract is None:
+            value.pop("contract", None)
+        return value
 
 
 class CaseInstanceResult(BaseModel):

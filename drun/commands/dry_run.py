@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional
 
+from drun.api.binding import preview_path
 from drun.planning.planner import preview_variables, static_render as _safe_render
 from drun.utils.mask import mask_body
 from drun.models.case import Case
@@ -60,7 +61,7 @@ def _preview_step(step: Step, global_vars: Dict[str, Any], env_store: Dict[str, 
     if step.request is not None:
         method = (step.request.method or "GET").upper()
         path_raw = step.request.path or "/"
-        path_rendered = _safe_render(path_raw, step_vars, env_store)
+        path_rendered = preview_path(step, step_vars, env_store)
         if not reveal:
             path_rendered = mask_body(path_rendered)
 
@@ -207,8 +208,13 @@ def _preview_step_json(
         path_raw = step.request.path or "/"
         request: Dict[str, Any] = {
             "method": method,
-            "path": _safe_render(path_raw, step_vars, env_store),
+            "path": preview_path(step, step_vars, env_store),
         }
+        if step.binding:
+            payload["api_id"] = step.binding.op.id
+            payload["contract_policy"] = {
+                k: v for k, v in step.binding.policy.items() if k in ("request", "response", "poll_scope")
+            }
         if step.actor:
             request["base_url"] = env_store.get("actors", {}).get(step.actor, {}).get("base_url")
         for key in ("params", "data", "files", "stream_protocol", "stream_limit", "stream_timeout", "stream_deadline"):
@@ -228,6 +234,10 @@ def _preview_step_json(
         body = getattr(step.request, "body", None)
         if body is not None:
             request["body"] = _safe_render(body, step_vars, env_store)
+        if step.binding:
+            from drun.contracts.validation import inspect_request
+
+            payload["contract_preview"] = inspect_request(step, request, preview=True)
         if step.retry is not None:
             from drun.models.retry import get_retry_every, get_retry_max
 

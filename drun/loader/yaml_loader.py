@@ -212,6 +212,27 @@ def _normalize_case_dict(d: Dict[str, Any], path: Path | None = None, raw_text: 
         new_steps: List[Dict[str, Any]] = []
         for idx, s in enumerate(dd["steps"]):
             ss = dict(s)
+            if (
+                "binding" in ss
+                or "contract" in ss
+                or (isinstance(ss.get("request"), dict) and "api" in ss["request"])
+            ):
+                from drun.api.binding import expand
+
+                try:
+                    expand(ss, path or Path.cwd(), (dd.get("config") or {}).get("contract", {}))
+                except LoadError as exc:
+                    loc = _find_step_item_location(raw_text, idx) if raw_text else None
+                    _raise_diagnostic(
+                        _diagnostic(
+                            "DRUN-API-004",
+                            str(exc),
+                            file=path,
+                            line=loc[0] if loc else None,
+                            yaml_path=f"steps[{idx}].request",
+                            raw_text=raw_text,
+                        )
+                    )
             for legacy_field in ("loop", "foreach", "repeat", "retry_backoff"):
                 if legacy_field in ss:
                     step_label = str(ss.get("name") or f"steps[{idx + 1}]")

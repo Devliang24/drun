@@ -212,7 +212,9 @@ def _git_changed_yaml_files() -> set[Path]:
     return {
         (repo_root / name).resolve()
         for name in names
-        if _is_yaml_path(Path(name)) or Path(name).suffix.lower() == ".csv" or Path(name).name == "dhook.py"
+        if _is_yaml_path(Path(name))
+        or Path(name).suffix.lower() in (".csv", ".json")
+        or Path(name).name == "dhook.py"
     }
 
 
@@ -222,7 +224,9 @@ def _discover_changed_candidate_files(path: str) -> List[Path]:
         return [target] if _is_yaml_path(target) else []
     if target.is_dir():
         files = sorted(target.rglob("*.yaml")) + sorted(target.rglob("*.yml"))
-        return sorted({file for file in files if file.is_file()})
+        from drun.api.binding import exclude_assets
+
+        return sorted({file for file in exclude_assets(files, target) if file.is_file()})
     try:
         return discover([path])
     except (InvalidTestPathError, AmbiguousTestTargetError):
@@ -235,7 +239,11 @@ def _select_changed_run_files(path: str, *, recursive=False, reasons=None) -> li
     changed = _git_changed_yaml_files()
     selected = []
     for file in candidates:
-        reason = impact(file.resolve(), changed, recursive)
+        from drun.planning.impact import asset_change
+
+        reason = impact(file.resolve(), changed, recursive) or asset_change(
+            file.resolve(), changed, recursive
+        )
         if reason:
             selected.append(file)
             if reasons is not None:
@@ -273,6 +281,8 @@ def run_cases(
     max_response_size: int | None = None,
     changed: bool = False,
     recursive: bool = False,
+    impacted: bool = False,
+    base_ref: str | None = None,
     record: bool = False,
     resume: str | None = None,
     rerun: str | None = None,
@@ -280,7 +290,7 @@ def run_cases(
     workers: int = 1,
     rate: float = 0,
     progress: bool = False,
-    actor_rate: float = 0.,
+    actor_rate: float = 0.0,
     no_retry: bool = False,
     summary_only: bool = False,
 ) -> None:
@@ -388,7 +398,24 @@ def run_cases(
         global_vars[k2.lower()] = v2
 
     reasons = {}
-    if changed or recursive:
+    contract_changes = None
+    if impacted or base_ref:
+        from drun.planning.impact import select
+
+        try:
+            if not impacted or changed or recursive or resume or rerun:
+                raise LoadError("Use --impacted with optional --base-ref separately from changed or replay")
+            files, contract_changes = select(path, base_ref or "HEAD", reasons, dry_run)
+            if not files:
+                raise LoadError("No impacted cases in selected scope")
+        except (LoadError, ValueError) as exc:
+            typer.echo(
+                build_agent_error_json_text(command="run", error_type="impact_error", message=str(exc))
+                if json_output
+                else str(exc)
+            )
+            raise typer.Exit(2)
+    elif changed or recursive:
         changed = True
         try:
             files = _select_changed_run_files(path, recursive=recursive, reasons=reasons)
@@ -735,6 +762,17 @@ def run_cases(
         from drun.utils.mask import mask_body
         report_obj = RunReport.model_validate(mask_body(report_obj.model_dump()))
     s = report_obj.summary
+    from drun.api.binding import catalogs
+
+    active = catalogs.get() or {}
+    if len(active) == 1:
+        from drun.coverage.evidence import record
+
+        cat = next(iter(active.values()))
+        try:
+            s["coverage"] = record(cat, plan, instance_results, journal, contract_changes)
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            s["coverage_error"] = type(exc).__name__
     if journal:
         s.update(run_id=journal.run_id, plan_id=journal.plan_id, parent_run_id=journal.parent,
                  handoff=f"drun history {journal.run_id} --handoff")

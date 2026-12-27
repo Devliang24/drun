@@ -22,6 +22,7 @@ class Step(BaseModel):
     actor: str | None = Field(default=None, min_length=1)
     name: str
     variables: Dict[str, Any] = Field(default_factory=dict)
+    binding: Any = Field(default=None, exclude=True, repr=False)
     request: Optional[StepRequest] = None
     sleep: Optional[Union[int, float, str]] = None
     response: Optional[StepResponseConfig] = None
@@ -79,6 +80,8 @@ class Step(BaseModel):
         if self.share and (not self.actor or not set(self.share) <= self.extract.keys()):
             raise ValueError("share requires named actor extracts")
         ids = [check.id for check in self.checks if check.id]
+        if self.binding and not set(self.binding.policy.get("verifies", {}).values()) <= set(ids):
+            raise ValueError("Unknown contract.verifies assertion ID")
         if len(ids) != len(set(ids)):
             raise ValueError("Duplicate assertion id")
         has_single_case_selector = self.invoke_case_name is not None

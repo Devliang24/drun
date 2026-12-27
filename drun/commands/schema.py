@@ -96,6 +96,7 @@ def _step_result_schema() -> Dict[str, Any]:
             "checks": {"type": "array"},
             "extracts": {"type": "object"},
             "error": {"type": ["string", "null"]},
+            "contract": {"type": ["object", "null"]},
             "sub_steps": {"type": "array"},
             "attempts": {"type": "array"},
         },
@@ -113,7 +114,45 @@ def build_schema_payload() -> Dict[str, Any]:
             "commands": {
                 "run": {
                     "description": "drun r --json envelope. Defaults to failures-only; pass --all for all cases.",
-                    "flags": ["--json", "--quiet", "--all", "--max-response-size", "--changed", "--changed-recursive", "--record", "--progress", "--resume", "--rerun", "--instance", "--summary-only", "--workers", "--rate"],
+                    "flags": [
+                        "--json",
+                        "--quiet",
+                        "--all",
+                        "--max-response-size",
+                        "--changed",
+                        "--changed-recursive",
+                        "--record",
+                        "--progress",
+                        "--resume",
+                        "--rerun",
+                        "--instance",
+                        "--summary-only",
+                        "--workers",
+                        "--rate",
+                        "--impacted",
+                        "--base-ref",
+                        "--contract",
+                    ],
+                },
+                "api": {
+                    "commands": [
+                        "list",
+                        "show",
+                        "check",
+                        "import",
+                        "sync",
+                        "refs",
+                        "scaffold",
+                        "diff",
+                        "impact",
+                    ],
+                    "schema_version": "drun.assets.v1",
+                    "flags": ["--json", "--apply", "--base-ref"],
+                },
+                "coverage": {
+                    "commands": ["design", "report", "diff", "gaps"],
+                    "schema_version": "drun.assets.v1",
+                    "flags": ["--json", "--run", "--since", "--min-sent"],
                 },
                 "history": {
                     "description": "Local run receipts. --handoff returns drun.handoff.v1 for a run lineage.",
@@ -133,20 +172,47 @@ def build_schema_payload() -> Dict[str, Any]:
                 },
             },
             "schemas": {
+                "assets_envelope": {
+                    "type": "object",
+                    "required": ["schema_version", "command", "ok", "data", "error"],
+                    "properties": {
+                        "schema_version": {"const": "drun.assets.v1"},
+                        "command": {"type": "string"},
+                        "ok": {"type": "boolean"},
+                        "data": {"type": ["object", "array", "null"]},
+                        "error": {"type": ["object", "null"]},
+                    },
+                },
                 "agent_envelope": _agent_envelope_schema(),
                 "step_result": _step_result_schema(),
                 "handoff": {
                     "type": "object",
-                    "required": ["schema_version", "run_id", "root_run_id", "lineage", "plan_id",
-                                 "execution", "outcome", "summary", "next_actions", "evidence"],
+                    "required": [
+                        "schema_version",
+                        "run_id",
+                        "root_run_id",
+                        "lineage",
+                        "plan_id",
+                        "execution",
+                        "outcome",
+                        "summary",
+                        "next_actions",
+                        "evidence",
+                    ],
                     "properties": {
                         "schema_version": {"const": "drun.handoff.v1"},
                         "execution": {"enum": ["finished", "incomplete"]},
                         "outcome": {"enum": ["passed", "failed", "review"]},
-                        "next_actions": {"type": "array", "items": {
-                            "type": "object", "required": ["instance", "run_id", "action"],
-                            "properties": {"action": {"enum": ["check_receipt", "review", "rerun", "resume"]}},
-                        }},
+                        "next_actions": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "required": ["instance", "run_id", "action"],
+                                "properties": {
+                                    "action": {"enum": ["check_receipt", "review", "rerun", "resume"]}
+                                },
+                            },
+                        },
                     },
                 },
                 "command_data": _commands(),

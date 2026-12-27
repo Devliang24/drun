@@ -20,6 +20,7 @@ class StepOutcomeContext(ExecutionContext):
     variables: Dict[str, Any]
     attempt: int = 1
     attempt_total: int = 1
+    contract_failed: bool = False
 
 
 @dataclass
@@ -67,7 +68,11 @@ def process_step_outcome(*, runner: RunnerProtocol, context: StepOutcomeContext)
     ))
     step_failed = step_failed or auth_failed
     save_error = None
-    if not auth_failed and (not step_failed or (context.attempt == context.attempt_total and not step.poll)):
+    if (
+        not context.contract_failed
+        and not auth_failed
+        and (not step_failed or (context.attempt == context.attempt_total and not step.poll))
+    ):
         for key, value in extracts.items():
             context.ctx.set_base(key, value)
         _persist_extracts(runner=runner, extracts=extracts, context=context)
@@ -85,11 +90,15 @@ def process_step_outcome(*, runner: RunnerProtocol, context: StepOutcomeContext)
     response_capture = capture_step_response(runner=runner, resp_obj=resp_obj)
     return StepOutcome(
         checks=checks,
-        extracts=extracts,
+        extracts={} if context.contract_failed else extracts,
         report_response=response_capture.report_response,
         variables=variables,
-        step_failed=step_failed,
-        error="actor_authentication_failed" if auth_failed else save_error,
+        step_failed=step_failed or context.contract_failed,
+        error="actor_authentication_failed"
+        if auth_failed
+        else "contract_failed"
+        if context.contract_failed
+        else save_error,
     )
 
 

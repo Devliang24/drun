@@ -26,7 +26,12 @@ def render_request_for_setup(
     envmap: Dict[str, Any] | None,
 ) -> Dict[str, Any]:
     req_dict = runner._request_dict(step)
-    return runner._render(req_dict, variables, funcs, envmap, strict=True)
+    rendered = runner._render(req_dict, variables, funcs, envmap, strict=True)
+    if step.binding:
+        rendered["path"] = step.binding.render(
+            rendered["path"], lambda value: runner._render(value, variables, funcs, envmap, strict=True)
+        )
+    return rendered
 
 
 def finalize_request_projection(

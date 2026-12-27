@@ -101,9 +101,12 @@ def execute(plan: ExecutionPlan, runner, *, failfast: bool, path: str, hooks=get
         return result
 
     results = []
+    from contextvars import copy_context
+
+    ctx = copy_context()
     pool = ThreadPoolExecutor(max_workers=workers) if workers > 1 else None
     try:
-        for result in pool.map(run, rows) if pool else map(run, rows):
+        for result in pool.map(lambda row: ctx.copy().run(run, row), rows) if pool else map(run, rows):
             results.append(result)
             if progress:
                 print(f"{len(results)}/{len(rows)} {result.status}", file=sys.stderr)
