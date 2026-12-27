@@ -1,4 +1,5 @@
 """Inspect the complete tree without reading hooks, configuration or file contents into logs."""
+
 from __future__ import annotations
 
 import hashlib
@@ -30,12 +31,16 @@ def receipt(target):
         item = json.loads(path.read_bytes())
         files = item["files"]
         version(item["version"])
-        if (item["schema_version"] != FORMAT or item["name"] != NAME
-                or any(item[k] != v for k, v in target.identity.items())
-                or not isinstance(files, dict) or "SKILL.md" not in files
-                or not files.keys() <= set(DOCUMENTS)
-                or not all(re.fullmatch("[a-f0-9]{64}", h) for h in files.values())
-                or fingerprint(files) != item["digest"]):
+        if (
+            item["schema_version"] != FORMAT
+            or item["name"] != NAME
+            or any(item[k] != v for k, v in target.identity.items())
+            or not isinstance(files, dict)
+            or "SKILL.md" not in files
+            or not files.keys() <= set(DOCUMENTS)
+            or not all(re.fullmatch("[a-f0-9]{64}", h) for h in files.values())
+            or fingerprint(files) != item["digest"]
+        ):
             raise SkillError(5)
         return item
     except (KeyError, TypeError, ValueError, RecursionError):
@@ -81,12 +86,19 @@ class Snapshot:
         return self.record["files"] if self.record else {}
 
     def describe(self):
-        return dict(**self.target.identity, path=str(self.target.path), agents=self.target.aliases,
-                    status=self.status, version=self.known_version, managed=bool(self.record),
-                    missing=self.missing, modified=self.modified,
-                    custom=sorted(self.hashes.keys() - set(self.owned or DOCUMENTS)),
-                    discoverable="SKILL.md" in self.hashes and "generic" not in self.target.aliases,
-                    agent_loaded=None)
+        return dict(
+            **self.target.identity,
+            path=str(self.target.path),
+            agents=self.target.aliases,
+            status=self.status,
+            version=self.known_version,
+            managed=bool(self.record),
+            missing=self.missing,
+            modified=self.modified,
+            custom=sorted(self.hashes.keys() - set(self.owned or DOCUMENTS)),
+            discoverable="SKILL.md" in self.hashes and "generic" not in self.target.aliases,
+            agent_loaded=None,
+        )
 
 
 def scan(target: Target, bundle: Bundle, *, verifying=False):
@@ -108,8 +120,9 @@ def scan(target: Target, bundle: Bundle, *, verifying=False):
             return state
         state.known_version = state.record["version"]
         state.missing = sorted(state.owned.keys() - state.hashes.keys())
-        state.modified = sorted(n for n in state.owned.keys() & state.hashes.keys()
-                                if state.owned[n] != state.hashes[n])
+        state.modified = sorted(
+            n for n in state.owned.keys() & state.hashes.keys() if state.owned[n] != state.hashes[n]
+        )
         if state.modified:
             state.status = "modified"
         elif state.missing:

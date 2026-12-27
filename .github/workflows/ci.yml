@@ -25,6 +25,24 @@ jobs:
       - run: python -m pip install -e ".[dev]"
       - run: python -m pytest -q -rs
       - run: python examples/demo.py
+  skill-platform:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -e ".[dev]"
+      - run: python -c "import glob, pytest; raise SystemExit(pytest.main(['-q', '-rs', 'tests/test_drun_usage_skill.py', *glob.glob('tests/test_skill_*.py')]))"
+        env:
+          PYTHONUTF8: '1'
   hygiene:
     runs-on: ubuntu-latest
     steps:

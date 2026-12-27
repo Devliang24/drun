@@ -1,7 +1,7 @@
 """Map agent discovery rules to unique physical installation targets."""
+
 from __future__ import annotations
 
-import os
 import stat
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,10 +11,21 @@ from .errors import SkillError
 
 SHARED = ".agents/skills"
 RULES = {
-    "project": dict(shared=SHARED, codex=SHARED, pi=SHARED, claude=".claude/skills",
-                    opencode=".opencode/skills", generic=".drun-tools"),
-    "user": dict(shared=SHARED, codex=SHARED, pi=".pi/agent/skills",
-                 claude=".claude/skills", opencode=".config/opencode/skills"),
+    "project": {
+        "shared": SHARED,
+        "codex": SHARED,
+        "pi": SHARED,
+        "claude": ".claude/skills",
+        "opencode": ".opencode/skills",
+        "generic": ".drun-tools",
+    },
+    "user": {
+        "shared": SHARED,
+        "codex": SHARED,
+        "pi": ".pi/agent/skills",
+        "claude": ".claude/skills",
+        "opencode": ".config/opencode/skills",
+    },
 }
 
 
@@ -43,8 +54,9 @@ def select_root(scope, explicit=None):
             for folder in (root, *root.parents):
                 if folder == home.resolve() or folder.parent == folder:
                     break
-                if (any(kind(folder / d) == "dir" for d in ("tcases", "tsuites"))
-                        and any(kind(folder / m) == "file" for m in (".env", "dhook.py"))):
+                if any(kind(folder / d) == "dir" for d in ("tcases", "tsuites")) and any(
+                    kind(folder / m) == "file" for m in (".env", "dhook.py")
+                ):
                     return folder
                 if kind(folder / ".git") != "missing":
                     return folder
@@ -71,7 +83,7 @@ class Target:
 
     @property
     def identity(self):
-        return dict(scope=self.scope, target=self.directory + "/" + NAME)
+        return {"scope": self.scope, "target": self.directory + "/" + NAME}
 
     @property
     def key(self):
@@ -105,10 +117,17 @@ def targets(agent=None, scope=None, project_root=None):
     if scope is not None and scope not in RULES or scope == "user" and project_root is not None:
         raise SkillError(1)
     result = []
-    for level in ([scope] if scope else RULES):
+    for level in [scope] if scope else RULES:
         dirs = RULES[level]
         paths = [dirs[agent]] if agent in dirs else ([] if agent is not None else dirs.values())
         if paths:
+            if (
+                scope is None
+                and level == "project"
+                and project_root is None
+                and Path.cwd().resolve() in (Path.home().resolve(), Path(Path.cwd().anchor))
+            ):
+                continue
             root = select_root(level, project_root)
             result.extend(Target(root, level, d) for d in dict.fromkeys(paths))
     if not result:

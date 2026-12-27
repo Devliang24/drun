@@ -40,10 +40,12 @@ class UninstallTests(Project):
     def test_interruption_restores_both(self):
         self.call("install")
         original = storage.scan
+
         def interrupt(*args, **kw):
             if not self.t.record().exists():
                 raise KeyboardInterrupt()
             return original(*args, **kw)
+
         with patch.object(storage, "scan", side_effect=interrupt):
             self.assertRaises(KeyboardInterrupt, manage, "uninstall", self.t, self.b, yes=True)
         self.assertEqual(self.call("list")["data"]["installations"][0]["status"], "installed")

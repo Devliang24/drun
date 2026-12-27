@@ -11,9 +11,9 @@ class DoctorTests(Project):
     def test_readonly_optional_strict(self):
         (self.root / "dhook.py").write_text("raise AssertionError")
         (self.root / ".env").write_text("hidden-example")
-        with patch.object(doctor, "installed", side_effect=lambda n: None if n=="jsonschema" else "1.0"):
+        with patch.object(doctor, "installed", side_effect=lambda n: None if n == "jsonschema" else "1.0"):
             report = self.call("doctor")["data"]
-            self.assertIn("contracts", [c["name"] for c in report["checks"] if c["level"]=="warning"])
+            self.assertIn("contracts", [c["name"] for c in report["checks"] if c["level"] == "warning"])
             self.assertNotIn("hidden-example", str(report))
             self.call("doctor", "--strict", code=1)
         self.assertFalse(self.t.state.exists())
@@ -25,7 +25,7 @@ class DoctorTests(Project):
         self.assertGreater(self.call("doctor", code=1)["data"]["errors"], 0)
         p.unlink()
         entry = self.t.path / "SKILL.md"
-        entry.write_bytes(entry.read_bytes()+b" references/missing.md")
+        entry.write_bytes(entry.read_bytes() + b" references/missing.md")
         self.assertFalse(self.call("doctor", code=1)["data"]["installations"][0]["discoverable"])
 
     def test_duplicates(self):

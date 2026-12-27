@@ -1,10 +1,10 @@
 from unittest.mock import patch
 
+from drun.skills import storage
 from drun.skills.bundle import Bundle
 from drun.skills.errors import SkillError
 from drun.skills.manager import manage
 from drun.skills.manifest import inventory
-from drun.skills import storage
 from tests.test_skill_install import Project
 
 
@@ -54,10 +54,12 @@ class UpdateTests(Project):
     def test_failure_after_switch(self):
         old = inventory(self.t.path), self.t.record().read_bytes()
         original = storage.write_json
+
         def fail(path, data):
             if path == self.t.record():
                 raise OSError()
             return original(path, data)
+
         with patch.object(storage, "write_json", side_effect=fail):
             self.assertRaises(OSError, manage, "update", self.t, self.b)
         self.assertEqual(old, (inventory(self.t.path), self.t.record().read_bytes()))

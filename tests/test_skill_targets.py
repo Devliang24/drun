@@ -28,8 +28,13 @@ class TargetTests(TestCase):
         self.assertEqual(items[0].aliases, ["shared", "codex", "pi"])
         self.assertEqual(items[-1].path, self.home / ".config/opencode/skills" / NAME)
         self.assertEqual(targets("pi", "user")[0].path, self.home / ".pi/agent/skills" / NAME)
-        for args in [("generic", "user"), ("bad", "project"), ("pi", "other"),
-                     ("pi", "project", self.home), ("pi", "user", self.root)]:
+        for args in [
+            ("generic", "user"),
+            ("bad", "project"),
+            ("pi", "other"),
+            ("pi", "project", self.home),
+            ("pi", "user", self.root),
+        ]:
             self.assertRaises(SkillError, targets, *args)
 
     def test_project_boundary(self):

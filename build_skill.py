@@ -1,4 +1,5 @@
 """Setuptools hook. Keep generated resources in build_lib, never in the checkout."""
+
 from __future__ import annotations
 
 import json

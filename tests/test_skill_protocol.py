@@ -15,8 +15,14 @@ class ProtocolTests(Project):
         self.assertEqual(len(data["commands"]["skill"]["commands"]), 5)
         schema = data["schemas"]["skill_envelope"]
         jsonschema.Draft202012Validator.check_schema(schema)
-        for args in [["bad"], ["install", "--agent", "unknown"], ["list", "--bad"],
-                     ["doctor", "--scope", "no"], ["update", "--force"], ["uninstall", "--bad"]]:
+        for args in [
+            ["bad"],
+            ["install", "--agent", "unknown"],
+            ["list", "--bad"],
+            ["doctor", "--scope", "no"],
+            ["update", "--force"],
+            ["uninstall", "--bad"],
+        ]:
             result = CliRunner().invoke(app, ["skill", *args, "--json"])
             self.assertEqual(result.exit_code, 2, result.output)
             jsonschema.validate(json.loads(result.output), schema)
@@ -25,7 +31,7 @@ class ProtocolTests(Project):
             self.assertEqual(result["error"]["code"], "DRUN-SKILL-002")
             self.assertNotIn("must-not-log", str(result))
         for command in ["install", "update", "doctor", "list", "uninstall"]:
-            jsonschema.validate(self.call(command, code=1 if command=="uninstall" else 0), schema)
+            jsonschema.validate(self.call(command, code=1 if command == "uninstall" else 0), schema)
         (self.t.path / "SKILL.md").write_text("custom")
         err = self.call("update", code=1)["error"]
         self.assertEqual(err["files"], ["SKILL.md"])

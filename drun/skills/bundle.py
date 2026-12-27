@@ -1,4 +1,5 @@
 """The source tree and wheel use the same allowlist and integrity checks."""
+
 from __future__ import annotations
 
 import hashlib
@@ -9,11 +10,27 @@ from importlib.resources import files
 from pathlib import Path
 
 NAME = "drun-usage"
-DOCUMENTS = ("SKILL.md", *("references/" + stem + ".md" for stem in (
-    "agent-usage", "anti-patterns", "cli-cheatsheet", "composition-and-reuse",
-    "contracts", "debug-convert-export", "dsl-core", "execution-and-env",
-    "maintenance", "recipes", "reports-and-outputs", "troubleshooting", "yaml-fields",
-)))
+DOCUMENTS = (
+    "SKILL.md",
+    *(
+        "references/" + stem + ".md"
+        for stem in (
+            "agent-usage",
+            "anti-patterns",
+            "cli-cheatsheet",
+            "composition-and-reuse",
+            "contracts",
+            "debug-convert-export",
+            "dsl-core",
+            "execution-and-env",
+            "maintenance",
+            "recipes",
+            "reports-and-outputs",
+            "troubleshooting",
+            "yaml-fields",
+        )
+    ),
+)
 # Reviewed upstream v10.2.0 documents, including the original contracts example.
 LEGACY = {"9542e66b7ac8f993a6ed9d9568c381aab895b0ba592d309f513a6c33c389e73a": "10.2.0"}
 
@@ -41,11 +58,19 @@ class Bundle:
         return fingerprint(self.hashes)
 
     def manifest(self) -> dict:
-        return dict(schema_version="drun.skill.bundle.v1", name=NAME, version=self.version,
-                    drun_version=self.version, files=self.hashes, digest=self.digest)
+        return {
+            "schema_version": "drun.skill.bundle.v1",
+            "name": NAME,
+            "version": self.version,
+            "drun_version": self.version,
+            "files": self.hashes,
+            "digest": self.digest,
+        }
 
 
 def read_bundle(root, version: str, origin: str) -> Bundle:
+    if isinstance(root, Path) and root.is_symlink():
+        raise ValueError("Linked skill directory")
     documents = {}
     for name in DOCUMENTS:
         node = root
@@ -58,9 +83,9 @@ def read_bundle(root, version: str, origin: str) -> Bundle:
             raise ValueError("Invalid document size")
         documents[name] = content
     text = documents["SKILL.md"].decode("utf-8")
-    if not re.search(r"^name: drun-usage\s*$", text, re.M):
+    if not re.search(r"^name: drun-usage\s*$", text, re.MULTILINE):
         raise ValueError("Unexpected skill name")
-    if not set(re.findall(r"references/[\w.-]+\.md", text)) <= documents.keys():
+    if not set(re.findall(r"references/[^\s)\x60\]]+?\.md", text)) <= documents.keys():
         raise ValueError("Unresolved skill reference")
     result = Bundle(version, origin, documents)
     if origin == "wheel" and json.loads(root.joinpath("manifest.json").read_bytes()) != result.manifest():

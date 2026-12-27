@@ -18,8 +18,9 @@ class Project(TestCase):
         self.b = load_bundle()
 
     def call(self, command, *flags, code=0):
-        result = CliRunner().invoke(app, ["skill", command, "--json", "--project-root",
-                                          str(self.root), "--scope", "project", *flags])
+        result = CliRunner().invoke(
+            app, ["skill", command, "--json", "--project-root", str(self.root), "--scope", "project", *flags]
+        )
         self.assertEqual(result.exit_code, code, (result.output, result.exception))
         return json.loads(result.output)
 

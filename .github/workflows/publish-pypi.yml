@@ -63,6 +63,19 @@ jobs:
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/skill-check/bin/python" -c 'from drun.skills.bundle import load_bundle; b=load_bundle(); assert b.origin=="wheel"; print(len(b.documents), b.digest)'
 
+          source "$RUNNER_TEMP/skill-check/bin/activate"
+          mkdir test-project
+          cd test-project
+          drun skill install --json | python -c 'import json,sys; assert json.load(sys.stdin)["data"]["files_installed"]==14'
+          drun skill install --json | python -c 'import json,sys; assert not json.load(sys.stdin)["data"]["changed"]'
+          drun skill doctor --scope project --json | python -c 'import json,sys; d=json.load(sys.stdin); assert d["ok"] and any(c["name"]=="contracts" and c["level"]=="warning" for c in d["data"]["checks"])'
+          drun skill update
+          drun skill uninstall --agent shared --yes
+          python -m pip install --force-reinstall --no-deps "$GITHUB_WORKSPACE"/dist/*.tar.gz
+          python -m pip install 'jsonschema>=4.20'
+          drun skill install --agent claude
+          drun skill doctor --agent claude --scope project --strict
+
   build-and-publish:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: validate

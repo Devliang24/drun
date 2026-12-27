@@ -1,4 +1,5 @@
 """Stable, content-free diagnostics (never print a file body or an exception)."""
+
 MESSAGES = {
     1: "Unsupported agent or scope. Check drun skill --help.",
     2: "Invalid built-in skill. Reinstall this version of Drun.",

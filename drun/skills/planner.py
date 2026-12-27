@@ -1,4 +1,5 @@
 """Three-way comparison of baseline, current files and desired resources."""
+
 from .errors import SkillError
 
 
@@ -9,10 +10,12 @@ def differences(state, desired):
     if conflicts or "references" in current:
         raise SkillError(5, data=state.describe())
     common = desired.keys() & owned.keys()
-    return dict(added=sorted(added),
-                updated=sorted(n for n in common if desired[n] != current.get(n)),
-                removed=sorted(owned.keys() - desired.keys()),
-                unchanged=sorted(n for n in common if desired[n] == current.get(n)))
+    return {
+        "added": sorted(added),
+        "updated": sorted(n for n in common if desired[n] != current.get(n)),
+        "removed": sorted(owned.keys() - desired.keys()),
+        "unchanged": sorted(n for n in common if desired[n] == current.get(n)),
+    }
 
 
 def plan(command, state, bundle, *, adopt, repair):
@@ -35,6 +38,7 @@ def plan(command, state, bundle, *, adopt, repair):
         return "uninstall", differences(state, {})
     if command == "update":
         from .manifest import version
+
         if version(state.known_version) > version(bundle.version):
             raise SkillError(7)
         if state.status != "installed":

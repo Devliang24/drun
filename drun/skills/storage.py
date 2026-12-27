@@ -1,4 +1,5 @@
 """Local writes confined to a validated target, outside the agent search path until commit."""
+
 from __future__ import annotations
 
 import json
@@ -18,11 +19,21 @@ def make_receipt(before, bundle, action):
     now = datetime.now(timezone.utc).isoformat()
     adopting = action == "adopt"
     files = before.hashes if adopting else bundle.hashes
-    return dict(schema_version=FORMAT, name=NAME, **target.identity, agents=target.aliases,
-                version=before.known_version if adopting else bundle.version,
-                drun_version=bundle.version, origin="manual" if adopting else bundle.origin,
-                files=files, digest=fingerprint(files), last_action=action, result="success",
-                installed_at=(before.record or {}).get("installed_at", now), updated_at=now)
+    return dict(
+        schema_version=FORMAT,
+        name=NAME,
+        **target.identity,
+        agents=target.aliases,
+        version=before.known_version if adopting else bundle.version,
+        drun_version=bundle.version,
+        origin="manual" if adopting else bundle.origin,
+        files=files,
+        digest=fingerprint(files),
+        last_action=action,
+        result="success",
+        installed_at=(before.record or {}).get("installed_at", now),
+        updated_at=now,
+    )
 
 
 def write_json(path, data):
@@ -66,9 +77,13 @@ def apply(before, bundle, action, changes):
         record = None if action == "uninstall" else make_receipt(before, bundle, action)
         if action == "adopt":
             write_json(target.record(), record)
-            if scan(target, bundle).record != record:
+            try:
+                after = scan(target, bundle)
+                if after.record != record or after.hashes != before.hashes or after.problem:
+                    raise SkillError(8)
+            except BaseException:
                 target.record().unlink()
-                raise SkillError(8)
+                raise
             return
         switch(before, bundle, record, changes)
 
@@ -76,6 +91,8 @@ def apply(before, bundle, action, changes):
 def prepare(stage, before, bundle, changes):
     if before.exists:
         shutil.copytree(before.target.path, stage, dirs_exist_ok=True, symlinks=True)
+        if inventory(stage) != (before.hashes, before.dirs):
+            raise SkillError(9)
     expected = before.hashes.copy()
     for name in changes["removed"]:
         (stage / name).unlink(missing_ok=True)
@@ -125,8 +142,13 @@ def switch(before, bundle, record, changes):
                 write_json(target.record(), record)
             saved = True
             result = scan(target, bundle, verifying=True)
-            if (result.problem or (record and result.status != "installed") or result.exists != placed
-                    or result.hashes != expected or result.record != record):
+            if (
+                result.problem
+                or (record and result.status != "installed")
+                or result.exists != placed
+                or result.hashes != expected
+                or result.record != record
+            ):
                 raise SkillError(8)
             journal.unlink()
         except BaseException:
@@ -151,5 +173,3 @@ def switch(before, bundle, record, changes):
                 shutil.rmtree(stage)
             if not any(backup.iterdir()):
                 backup.rmdir()
-
-
